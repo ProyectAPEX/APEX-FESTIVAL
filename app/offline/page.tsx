@@ -1,3 +1,4 @@
+"use client";
 export default function OfflinePage() {
   return (
     <div className="min-h-screen bg-[#050505] text-white flex flex-col items-center justify-center gap-8" style={{ fontFamily: 'Inter, sans-serif' }}>

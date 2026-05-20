@@ -1,12 +1,15 @@
 "use client";
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
-  Package, Plus, X, Barcode, AlertTriangle, TrendingDown,
-  ShoppingCart, Trash2, ArrowUpCircle, ArrowDownCircle,
-  Search, ChevronDown, RefreshCw, CheckCircle, Camera
+  Package, Plus, X, AlertTriangle, TrendingDown,
+  Trash2, ArrowUpCircle, ArrowDownCircle,
+  Search, RefreshCw, CheckCircle, Camera, ChefHat
 } from 'lucide-react';
 import Link from 'next/link';
+import { MENU_DATA, MenuItem, allMenuItems, costOf, marginPct, RecipeIngredient } from '@/lib/menu';
+import StoreBar from '@/components/StoreBar';
+import { logActivity } from '@/lib/activity';
 
 // ─── TIPOS ───────────────────────────────────────────────────────────────────
 interface Product {
@@ -42,9 +45,11 @@ const tipoIcon = (t: string) => ({
 export default function InventarioPage() {
   const [products, setProducts]   = useState<Product[]>([]);
   const [movements, setMovements] = useState<Movement[]>([]);
-  const [view, setView]           = useState<'stock'|'movimientos'>('stock');
+  const [recipes, setRecipes]     = useState<Record<string, RecipeIngredient[]>>({});
+  const [view, setView]           = useState<'stock'|'movimientos'|'recetas'>('stock');
   const [search, setSearch]       = useState('');
   const [catFilter, setCatFilter] = useState('Todas');
+  const [editRecipe, setEditRecipe] = useState<MenuItem | null>(null);
 
   // Modales
   const [showScanner, setShowScanner]     = useState(false);
@@ -77,11 +82,12 @@ export default function InventarioPage() {
 
   // ─── DATA FETCH ─────────────────────────────────────────────────────────────
   const fetchAll = useCallback(async () => {
-    const [p, m] = await Promise.all([
+    const [p, m, r] = await Promise.all([
       fetch('/api/inventory/products', { cache:'no-store' }).then(r=>r.json()).catch(()=>[]),
       fetch('/api/inventory/movements', { cache:'no-store' }).then(r=>r.json()).catch(()=>[]),
+      fetch('/api/recipes',             { cache:'no-store' }).then(r=>r.json()).catch(()=>({}))
     ]);
-    setProducts(p); setMovements(m);
+    setProducts(p); setMovements(m); setRecipes(r || {});
   }, []);
 
   useEffect(() => { fetchAll(); }, [fetchAll]);
@@ -91,20 +97,42 @@ export default function InventarioPage() {
   const streamRef = useRef<MediaStream|null>(null);
   const rafRef    = useRef<number>(0);
   const inputRef  = useRef<HTMLInputElement>(null);
+  const scannedRef = useRef<boolean>(false);   // evita doble lectura del mismo escaneo
+  const html5Ref   = useRef<any>(null);        // instancia html5-qrcode para limpieza
+
+  const stopCamera = useCallback(() => {
+    cancelAnimationFrame(rafRef.current);
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach(t => t.stop());
+      streamRef.current = null;
+    }
+    if (html5Ref.current) {
+      try { html5Ref.current.stop().catch(() => {}); } catch { /**/ }
+      html5Ref.current = null;
+    }
+  }, []);
 
   const handleBarcode = useCallback(async (code: string) => {
-    code = code.trim();
-    if (!code) return;
+    code = (code || '').trim();
+    if (!code || scannedRef.current) return;
+    scannedRef.current = true;          // bloquea reentradas del detector
     setScanResult(code);
     setScanLoading(true);
-    if (streamRef.current) { streamRef.current.getTracks().forEach(t => t.stop()); streamRef.current = null; }
-    cancelAnimationFrame(rafRef.current);
+    stopCamera();
+
+    // Vibración táctil corta como feedback en móvil
+    if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
+      try { (navigator as any).vibrate(40); } catch { /**/ }
+    }
 
     const local = products.find(p => p.barcode === code);
     if (local) { setScanData({ fromLocal: true, product: local }); setScanLoading(false); return; }
 
     try {
-      const res  = await fetch(`https://world.openfoodfacts.org/api/v0/product/${code}.json`);
+      const ctl = new AbortController();
+      const to  = setTimeout(() => ctl.abort(), 6000);
+      const res  = await fetch(`https://world.openfoodfacts.org/api/v0/product/${code}.json`, { signal: ctl.signal });
+      clearTimeout(to);
       const data = await res.json();
       if (data.status === 1) {
         const p = data.product;
@@ -120,13 +148,15 @@ export default function InventarioPage() {
         setScanData({ barcode: code, nombre: '', notFound: true });
       }
     } catch {
+      // Sin conexión / API caída → permite carga manual
       setScanData({ barcode: code, nombre: '', notFound: true });
     }
     setScanLoading(false);
-  }, [products]);
+  }, [products, stopCamera]);
 
   // iOS: leer imagen capturada con la cámara nativa
   const handleImageCapture = useCallback(async (file: File) => {
+    scannedRef.current = false;                  // permitir nueva lectura
     setScanLoading(true);
     setScanResult('');
 
@@ -157,6 +187,7 @@ export default function InventarioPage() {
   useEffect(() => {
     if (!showScanner) return;
     setScanResult(''); setScanData(null); setScanMsg(''); setScanLoading(false);
+    scannedRef.current = false;
 
     // iOS Safari: usar input nativo con capture, no getUserMedia
     const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent);
@@ -168,43 +199,73 @@ export default function InventarioPage() {
         const stream = await navigator.mediaDevices.getUserMedia({
           video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }
         });
+        if (stopped) { stream.getTracks().forEach(t => t.stop()); return; }
         streamRef.current = stream;
-        if (videoRef.current) { videoRef.current.srcObject = stream; await videoRef.current.play(); }
+        if (videoRef.current) {
+          videoRef.current.srcObject = stream;
+          // setFocusMode continuo si está disponible
+          try {
+            const track = stream.getVideoTracks()[0];
+            const caps  = (track.getCapabilities?.() || {}) as any;
+            if (caps.focusMode && caps.focusMode.includes('continuous')) {
+              await track.applyConstraints({ advanced: [{ focusMode: 'continuous' } as any] });
+            }
+          } catch { /**/ }
+          await videoRef.current.play().catch(() => {});
+        }
 
         if ('BarcodeDetector' in window) {
           const detector = new (window as any).BarcodeDetector({
             formats: ['ean_13','ean_8','upc_a','upc_e','code_128','code_39','code_93','itf','codabar','qr_code']
           });
-          const loop = async () => {
-            if (stopped || !videoRef.current) return;
-            try {
-              const r = await detector.detect(videoRef.current);
-              if (r.length > 0) { handleBarcode(r[0].rawValue); return; }
-            } catch { /**/ }
+          // Throttle a ~5 fps para dar tiempo al sensor y reducir CPU
+          let lastTick = 0;
+          const loop = async (ts: number) => {
+            if (stopped || scannedRef.current || !videoRef.current) return;
+            if (ts - lastTick > 200) {
+              lastTick = ts;
+              try {
+                const r = await detector.detect(videoRef.current);
+                if (r.length > 0 && r[0].rawValue) { handleBarcode(r[0].rawValue); return; }
+              } catch { /**/ }
+            }
             rafRef.current = requestAnimationFrame(loop);
           };
           rafRef.current = requestAnimationFrame(loop);
         } else {
+          // Fallback: html5-qrcode con su propia cámara
           const { Html5Qrcode } = await import('html5-qrcode');
           if (stopped) return;
           stream.getTracks().forEach(t => t.stop()); streamRef.current = null;
           const scanner = new Html5Qrcode('inv-reader');
-          const cfg = { fps:15, qrbox:{width:280,height:110}, aspectRatio:2.5,
-            formatsToSupport:[0,3,4,5,8,9,10,14,15],
-            experimentalFeatures:{ useBarCodeDetectorIfSupported:true } };
-          const onOk = (code: string) => { scanner.stop().catch(()=>{}); handleBarcode(code); };
-          scanner.start({ facingMode:{exact:'environment'} }, cfg, onOk, ()=>{})
-            .catch(() => scanner.start({ facingMode:'environment' }, cfg, onOk, ()=>{}).catch(()=>{}));
+          html5Ref.current = scanner;
+          const cfg = {
+            fps: 15,
+            qrbox: { width: 280, height: 110 },
+            aspectRatio: 2.5,
+            formatsToSupport: [0,3,4,5,8,9,10,14,15],
+            experimentalFeatures: { useBarCodeDetectorIfSupported: true },
+          } as any;
+          const onOk = (code: string) => {
+            if (scannedRef.current) return;
+            scanner.stop().catch(() => {});
+            handleBarcode(code);
+          };
+          scanner.start({ facingMode: { exact: 'environment' } }, cfg, onOk, () => {})
+            .catch(() => scanner.start({ facingMode: 'environment' }, cfg, onOk, () => {}).catch(() => {
+              setScanMsg('No se pudo iniciar la cámara');
+            }));
         }
-      } catch { setScanMsg('No se pudo acceder a la cámara'); }
+      } catch {
+        setScanMsg('No se pudo acceder a la cámara. Revisa permisos.');
+      }
     };
     start();
     return () => {
       stopped = true;
-      cancelAnimationFrame(rafRef.current);
-      if (streamRef.current) { streamRef.current.getTracks().forEach(t => t.stop()); streamRef.current = null; }
+      stopCamera();
     };
-  }, [showScanner, handleBarcode]);
+  }, [showScanner, handleBarcode, stopCamera]);
 
   function mapCategoria(tags: string[]): string {
     const t = tags.join(' ').toLowerCase();
@@ -294,6 +355,14 @@ export default function InventarioPage() {
     await fetchAll();
   };
 
+  const saveRecipe = async (menuItemId: number, recipe: RecipeIngredient[]) => {
+    await fetch('/api/recipes', {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ menuItemId, recipe })
+    });
+    await fetchAll();
+  };
+
   const registrarMovimiento = async (
     tipo: Movement['tipo'], productoId: string, productoNombre: string,
     cantidad: number, costoTotal?: number, motivo?: string
@@ -309,6 +378,28 @@ export default function InventarioPage() {
   const sinStock    = products.filter(p => p.stockActual <= 0);
   const valorTotal  = products.reduce((s,p) => s + (p.stockActual * p.costo), 0);
   const totalMermas = movements.filter(m=>m.tipo==='merma').reduce((s,m)=>s+(m.costoTotal||0),0);
+
+  // ─── PREDICCIÓN DE STOCK ────────────────────────────────────────────────────
+  // Calcula ritmo diario de consumo de cada producto (últimos 14 días)
+  // y proyecta cuándo se acabará.
+  const stockForecast = useMemo(() => {
+    const horizonMs = 14 * 24 * 60 * 60 * 1000;
+    const consumosRecientes: Record<string, number> = {};
+    movements.forEach(m => {
+      if (m.tipo !== 'consumo' && m.tipo !== 'merma') return;
+      // m no tiene timestamp ms — usamos id (Date.now en POST)
+      if (m.id < Date.now() - horizonMs) return;
+      consumosRecientes[m.productoId] = (consumosRecientes[m.productoId] || 0) + m.cantidad;
+    });
+    const out: Record<string, { rate: number; daysLeft: number }> = {};
+    products.forEach(p => {
+      const total = consumosRecientes[p.id] || 0;
+      const rate = total / 14;
+      if (rate <= 0) return;
+      out[p.id] = { rate, daysLeft: rate > 0 ? Math.floor(p.stockActual / rate) : Infinity };
+    });
+    return out;
+  }, [movements, products]);
 
   // Filtros
   const filtered = products.filter(p => {
@@ -342,6 +433,7 @@ export default function InventarioPage() {
           <h1 className="font-serif italic text-xl">Inventario.</h1>
         </div>
         <div className="flex items-center gap-2">
+          <StoreBar compact/>
           <button onClick={() => setShowScanner(true)}
             className="flex items-center gap-2 px-4 py-2 bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 text-[9px] font-black uppercase tracking-widest hover:bg-emerald-500 hover:text-black transition-all active:scale-95">
             <Camera size={13}/> Escanear
@@ -387,11 +479,11 @@ export default function InventarioPage() {
         </AnimatePresence>
 
         {/* ── TABS ── */}
-        <div className="flex gap-1 mb-6 border-b border-white/5">
-          {(['stock','movimientos'] as const).map(v => (
+        <div className="flex gap-1 mb-6 border-b border-white/5 overflow-x-auto">
+          {(['stock','movimientos','recetas'] as const).map(v => (
             <button key={v} onClick={() => setView(v)}
-              className={`px-5 py-3 text-[9px] font-black uppercase tracking-widest transition-all border-b-2 -mb-px ${view===v?'border-white text-white':'border-transparent text-white/30 hover:text-white/60'}`}>
-              {v==='stock'?'Stock':'Movimientos'}
+              className={`shrink-0 px-5 py-3 text-[9px] font-black uppercase tracking-widest transition-all border-b-2 -mb-px ${view===v?'border-white text-white':'border-transparent text-white/30 hover:text-white/60'}`}>
+              {v==='stock'?'Stock':v==='movimientos'?'Movimientos':'Recetas / Food Cost'}
             </button>
           ))}
         </div>
@@ -451,6 +543,11 @@ export default function InventarioPage() {
                         <span className="text-[9px] text-neutral-600">mín: {p.stockMinimo} {p.unidad}</span>
                         {p.costo > 0 && <span className="text-[9px] text-neutral-600">${p.costo.toLocaleString('es-CL')}/{p.unidad}</span>}
                         {p.proveedor && <span className="text-[9px] text-neutral-700">{p.proveedor}</span>}
+                        {stockForecast[p.id] && (
+                          <span className={`text-[9px] font-black uppercase ${stockForecast[p.id].daysLeft <= 3 ? 'text-red-400' : stockForecast[p.id].daysLeft <= 7 ? 'text-orange-400' : 'text-emerald-400/70'}`}>
+                            ≈ {stockForecast[p.id].daysLeft}d
+                          </span>
+                        )}
                       </div>
                     </div>
 
@@ -505,7 +602,24 @@ export default function InventarioPage() {
             ))}
           </div>
         )}
+        {/* ══ RECETAS / FOOD COST ══════════════════════════════════════════════ */}
+        {view === 'recetas' && (
+          <RecetasView products={products} recipes={recipes} onEdit={setEditRecipe}/>
+        )}
       </main>
+
+      {/* Modal editor de receta */}
+      <AnimatePresence>
+        {editRecipe && (
+          <RecipeEditor
+            item={editRecipe}
+            products={products}
+            initial={recipes[String(editRecipe.id)] || []}
+            onClose={() => setEditRecipe(null)}
+            onSave={async (rec) => { await saveRecipe(editRecipe.id, rec); setEditRecipe(null); }}
+          />
+        )}
+      </AnimatePresence>
 
       {/* ══════════════════════════════════════════════════════════════════════
           MODAL SCANNER
@@ -570,6 +684,8 @@ export default function InventarioPage() {
                         </div>
                       </div>
                       <div id="inv-reader" className="w-full mt-1"/>
+                      <p className="text-[8px] text-neutral-600 uppercase tracking-widest text-center mt-4 mb-2">— o ingresa el código manualmente —</p>
+                      <ManualBarcodeInput onSubmit={handleBarcode}/>
                     </>
                   )}
                   {scanMsg && <p className="text-center text-red-400 text-[10px] mt-3">{scanMsg}</p>}
@@ -651,7 +767,7 @@ export default function InventarioPage() {
                     className="w-full bg-transparent border-b border-white/10 py-2 outline-none text-[11px] text-white placeholder-white/20 focus:border-white transition-colors mb-5"/>
 
                   <div className="flex gap-3">
-                    <button onClick={() => { setScanData(null); setScanResult(''); setShowScanner(true); }}
+                    <button onClick={() => { scannedRef.current = false; setScanData(null); setScanResult(''); setShowScanner(false); setTimeout(() => setShowScanner(true), 30); }}
                       className="flex-1 py-3 border border-white/10 text-[9px] font-black uppercase tracking-widest text-white/40 hover:bg-white/5 transition-all">
                       ↩ Escanear otro
                     </button>
@@ -806,6 +922,237 @@ export default function InventarioPage() {
 
       <div className="fixed inset-0 pointer-events-none opacity-[0.03] z-[-1] bg-[url('https://grainy-gradients.vercel.app/noise.svg')]"/>
     </div>
+  );
+}
+
+// ─── VISTA DE RECETAS / FOOD COST ─────────────────────────────────────────────
+function RecetasView({ products, recipes, onEdit }: { products: Product[]; recipes: Record<string, RecipeIngredient[]>; onEdit: (m: MenuItem) => void }) {
+  const [availability, setAvailability] = useState<Record<string, boolean>>({});
+  const loadAvailability = useCallback(async () => {
+    try { const r = await fetch('/api/availability', { cache: 'no-store' }); if (r.ok) setAvailability(await r.json()); } catch { /**/ }
+  }, []);
+  useEffect(() => { loadAvailability(); }, [loadAvailability]);
+  const toggleAvailable = async (item: MenuItem) => {
+    const isCurrentlyUnavailable = availability[String(item.id)] === false;
+    const available = isCurrentlyUnavailable; // toggle
+    setAvailability(a => {
+      const n = { ...a };
+      if (available) delete n[String(item.id)]; else n[String(item.id)] = false;
+      return n;
+    });
+    await fetch('/api/availability', {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ menuItemId: item.id, available, name: item.name })
+    });
+    logActivity(available ? 'item_available' : 'item_unavailable', item.name);
+  };
+
+  const items = useMemo(() => allMenuItems().map(it => ({
+    ...it,
+    recipe: recipes[String(it.id)] || it.recipe,
+  })), [recipes]);
+
+  const totals = useMemo(() => {
+    let totalRevenue = 0, totalCost = 0, defined = 0;
+    items.forEach(it => {
+      totalRevenue += it.price;
+      const c = costOf(it, products);
+      totalCost   += c;
+      if (it.recipe && it.recipe.length > 0) defined++;
+    });
+    return { totalRevenue, totalCost, defined, total: items.length };
+  }, [items, products]);
+
+  const avgMargin = totals.totalRevenue > 0 ? ((totals.totalRevenue - totals.totalCost) / totals.totalRevenue) * 100 : 0;
+
+  return (
+    <>
+      {/* KPIs food cost */}
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-px border border-white/5 bg-white/[0.02] p-px mb-6">
+        <KpiBox label="Platos definidos"   val={`${totals.defined}/${totals.total}`} sub="Con receta"/>
+        <KpiBox label="Costo total recetas" val={`$${Math.round(totals.totalCost).toLocaleString('es-CL')}`} sub="Suma food cost"/>
+        <KpiBox label="Venta total menú"    val={`$${Math.round(totals.totalRevenue).toLocaleString('es-CL')}`} sub="A precio carta"/>
+        <KpiBox label="Margen promedio"     val={`${avgMargin.toFixed(0)}%`} sub="Bruto" highlight={avgMargin > 60} alert={avgMargin < 30 && totals.defined > 0}/>
+      </div>
+
+      {/* Lista por categoría */}
+      {Object.entries(MENU_DATA).map(([cat, list]) => (
+        <div key={cat} className="mb-8">
+          <p className="text-[10px] uppercase tracking-[0.4em] text-neutral-500 font-black mb-3 flex items-center gap-2">
+            <ChefHat size={12}/> {cat}
+          </p>
+          <div className="space-y-1">
+            {list.map(base => {
+              const it: MenuItem = { ...base, recipe: recipes[String(base.id)] || base.recipe };
+              const c = costOf(it, products);
+              const m = marginPct(it, products);
+              const has = it.recipe && it.recipe.length > 0;
+              const unavailable = availability[String(it.id)] === false;
+              return (
+                <div key={it.id}
+                  className={`border flex items-center gap-4 px-4 py-3 transition-all ${unavailable ? 'border-red-500/20 bg-red-500/[0.05] opacity-60' : !has ? 'border-orange-400/20 bg-orange-400/[0.03] hover:bg-orange-400/[0.06]' : 'border-white/[0.04] bg-white/[0.01] hover:bg-white/[0.03]'}`}>
+                  <button onClick={() => onEdit(it)} className="flex-1 min-w-0 text-left">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <p className="text-[12px] font-bold text-white">{it.name}</p>
+                      <span className="text-[8px] text-neutral-600 border border-white/5 px-1.5 py-0.5 uppercase font-bold">{it.sub}</span>
+                      {!has && !unavailable && <span className="text-[8px] text-orange-400 uppercase font-black">Sin receta</span>}
+                      {unavailable && <span className="text-[8px] text-red-400 uppercase font-black">⊘ No disponible</span>}
+                    </div>
+                    {has && (
+                      <p className="text-[10px] text-neutral-600 mt-1 leading-tight">
+                        {it.recipe!.map(r => {
+                          const p = products.find(p => p.id === r.productId);
+                          return p ? `${r.cantidad} ${p.unidad} ${p.nombre}` : `(${r.cantidad}×?)`;
+                        }).join(' · ')}
+                      </p>
+                    )}
+                  </button>
+                  <div className="text-right shrink-0">
+                    <p className="font-serif italic text-base text-white">${it.price.toLocaleString('es-CL')}</p>
+                    <p className="text-[8px] text-neutral-600 uppercase">Precio carta</p>
+                  </div>
+                  <div className="text-right shrink-0 min-w-[88px]">
+                    <p className={`font-serif italic text-base ${c === 0 ? 'text-white/30' : 'text-orange-400'}`}>${Math.round(c).toLocaleString('es-CL')}</p>
+                    <p className="text-[8px] text-neutral-600 uppercase">Food cost</p>
+                  </div>
+                  <div className="text-right shrink-0 min-w-[64px]">
+                    <p className={`font-serif italic text-lg ${m === 0 ? 'text-white/30' : m > 60 ? 'text-emerald-400' : m > 30 ? 'text-white' : 'text-red-400'}`}>
+                      {has ? `${m.toFixed(0)}%` : '—'}
+                    </p>
+                    <p className="text-[8px] text-neutral-600 uppercase">Margen</p>
+                  </div>
+                  <button onClick={() => toggleAvailable(it)}
+                    title={unavailable ? 'Marcar disponible' : 'Marcar agotado'}
+                    className={`shrink-0 px-2.5 py-1.5 border text-[10px] font-black uppercase tracking-widest transition-all ${unavailable ? 'bg-red-500/20 text-red-300 border-red-500/40 hover:bg-red-500/30' : 'border-white/10 text-white/30 hover:text-red-400 hover:border-red-500/30'}`}>
+                    {unavailable ? '↺' : '⊘'}
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      ))}
+    </>
+  );
+}
+
+function KpiBox({ label, val, sub, highlight, alert }: any) {
+  return (
+    <div className={`p-4 md:p-6 text-center ${highlight ? 'bg-emerald-500/10' : alert ? 'bg-red-500/10' : ''}`}>
+      <p className={`text-[8px] uppercase font-black tracking-widest mb-1 ${alert ? 'text-red-400' : highlight ? 'text-emerald-400' : 'text-neutral-500'}`}>{label}</p>
+      <p className={`font-serif italic text-2xl md:text-3xl ${alert ? 'text-red-400' : highlight ? 'text-emerald-400' : 'text-white'}`}>{val}</p>
+      <p className="text-[8px] uppercase font-bold mt-0.5 text-neutral-600">{sub}</p>
+    </div>
+  );
+}
+
+// ─── EDITOR DE RECETA ─────────────────────────────────────────────────────────
+function RecipeEditor({ item, products, initial, onClose, onSave }: {
+  item: MenuItem; products: Product[]; initial: RecipeIngredient[];
+  onClose: () => void; onSave: (r: RecipeIngredient[]) => void;
+}) {
+  const [recipe, setRecipe] = useState<RecipeIngredient[]>(initial);
+  const [search, setSearch] = useState('');
+
+  const filtered = products.filter(p =>
+    !recipe.some(r => r.productId === p.id) &&
+    (p.nombre.toLowerCase().includes(search.toLowerCase()) || search === '')
+  ).slice(0, 8);
+
+  const cost = recipe.reduce((s, r) => {
+    const p = products.find(p => p.id === r.productId);
+    return s + (p?.costo || 0) * r.cantidad;
+  }, 0);
+  const margin = item.price > 0 ? ((item.price - cost) / item.price) * 100 : 0;
+
+  return (
+    <motion.div initial={{ opacity:0 }} animate={{ opacity:1 }} exit={{ opacity:0 }}
+      className="fixed inset-0 z-[300] flex items-end md:items-center justify-center bg-black/95 backdrop-blur-xl">
+      <motion.div initial={{ y:'100%' }} animate={{ y:0 }} exit={{ y:'100%' }} transition={{ type:'spring', damping:30 }}
+        className="bg-[#0A0A0A] border border-white/10 w-full md:max-w-2xl rounded-t-2xl md:rounded-none overflow-hidden flex flex-col"
+        style={{ maxHeight:'92vh' }}>
+        <div className="p-6 border-b border-white/5 flex items-start justify-between">
+          <div>
+            <p className="text-[9px] tracking-[0.5em] text-neutral-500 uppercase font-bold mb-0.5">Receta</p>
+            <h2 className="font-serif italic text-3xl">{item.name}</h2>
+            <p className="text-[10px] text-neutral-500 mt-1">Precio carta: <span className="text-white font-bold">${item.price.toLocaleString('es-CL')}</span></p>
+          </div>
+          <button onClick={onClose} className="text-neutral-500"><X size={20}/></button>
+        </div>
+
+        <div className="p-6 overflow-y-auto flex-1">
+          {/* Ingredientes actuales */}
+          <p className="text-[9px] uppercase tracking-widest text-neutral-500 font-bold mb-2">Ingredientes ({recipe.length})</p>
+          <div className="space-y-2 mb-6">
+            {recipe.length === 0 && <p className="text-neutral-700 italic text-sm py-4 text-center">Sin ingredientes. Agrega abajo.</p>}
+            {recipe.map((r, i) => {
+              const p = products.find(p => p.id === r.productId);
+              if (!p) return null;
+              const subCost = p.costo * r.cantidad;
+              return (
+                <div key={r.productId} className="flex items-center gap-3 p-3 border border-white/5 bg-white/[0.02]">
+                  <div className="flex-1 min-w-0">
+                    <p className="text-[11px] font-bold text-white">{p.nombre}</p>
+                    <p className="text-[9px] text-neutral-600">${p.costo.toLocaleString('es-CL')}/{p.unidad} · subtotal ${Math.round(subCost).toLocaleString('es-CL')}</p>
+                  </div>
+                  <input
+                    type="number" inputMode="decimal" step="0.01" min="0"
+                    value={r.cantidad}
+                    onChange={e => setRecipe(rec => rec.map((x, j) => j === i ? { ...x, cantidad: parseFloat(e.target.value) || 0 } : x))}
+                    className="w-20 bg-transparent border-b border-white/10 py-1 outline-none text-center font-serif text-lg text-white focus:border-white"
+                  />
+                  <span className="text-[10px] text-neutral-500 w-12">{p.unidad}</span>
+                  <button onClick={() => setRecipe(rec => rec.filter((_, j) => j !== i))} className="text-red-500 active:bg-red-500/20 p-1"><X size={14}/></button>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Buscar y añadir */}
+          <p className="text-[9px] uppercase tracking-widest text-neutral-500 font-bold mb-2">Añadir ingrediente</p>
+          <div className="flex items-center gap-2 mb-3 border border-white/10 px-3 py-2 bg-white/[0.02]">
+            <Search size={13} className="text-white/30"/>
+            <input
+              type="text" value={search} onChange={e => setSearch(e.target.value)}
+              placeholder="Buscar producto..."
+              className="bg-transparent outline-none text-[11px] text-white placeholder-white/20 w-full"
+            />
+          </div>
+          <div className="space-y-1 max-h-40 overflow-y-auto">
+            {filtered.map(p => (
+              <button key={p.id} onClick={() => { setRecipe(rec => [...rec, { productId: p.id, cantidad: 1 }]); setSearch(''); }}
+                className="w-full text-left flex justify-between items-center p-2 border border-white/[0.04] hover:border-white/20 active:bg-white/5 transition-all">
+                <span className="text-[11px] font-bold text-white">{p.nombre}</span>
+                <span className="text-[9px] text-neutral-500">${p.costo.toLocaleString('es-CL')}/{p.unidad}</span>
+              </button>
+            ))}
+            {filtered.length === 0 && search && <p className="text-neutral-700 italic text-xs text-center py-3">Sin coincidencias.</p>}
+          </div>
+        </div>
+
+        {/* Footer con costos */}
+        <div className="p-6 border-t border-white/5 grid grid-cols-3 gap-3">
+          <div className="text-center">
+            <p className="text-[8px] uppercase font-black text-neutral-500 tracking-widest">Costo</p>
+            <p className="font-serif italic text-2xl text-orange-400">${Math.round(cost).toLocaleString('es-CL')}</p>
+          </div>
+          <div className="text-center">
+            <p className="text-[8px] uppercase font-black text-neutral-500 tracking-widest">Ganancia</p>
+            <p className="font-serif italic text-2xl text-white">${Math.round(item.price - cost).toLocaleString('es-CL')}</p>
+          </div>
+          <div className="text-center">
+            <p className="text-[8px] uppercase font-black text-neutral-500 tracking-widest">Margen</p>
+            <p className={`font-serif italic text-2xl ${margin > 60 ? 'text-emerald-400' : margin > 30 ? 'text-white' : 'text-red-400'}`}>{margin.toFixed(0)}%</p>
+          </div>
+        </div>
+        <div className="px-6 pb-6">
+          <button onClick={() => onSave(recipe.filter(r => r.cantidad > 0))}
+            className="w-full py-4 bg-white text-black text-[10px] font-black uppercase tracking-widest active:scale-95 transition-all">
+            Guardar receta
+          </button>
+        </div>
+      </motion.div>
+    </motion.div>
   );
 }
 

@@ -1,145 +1,52 @@
 "use client";
-import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
-  TrendingUp, Wallet, ArrowUpRight, Package, Users, X,
+  TrendingUp, Wallet, Package, Users, X,
   LayoutGrid, Receipt, Download, Trash2, Filter, Calendar,
-  Plus, Sparkles, Send, Timer, Camera, QrCode, ChevronRight,
-  BarChart2, Home, Lock
+  Plus, Sparkles, Send, Timer, Search, Ban, BarChart2
 } from 'lucide-react';
+import StoreBar from '@/components/StoreBar';
 import Link from 'next/link';
 import { useTables } from '@/lib/useTables';
+import { MENU_DATA, MENU_CATS, allMenuItems, RecipeIngredient, InventoryProductLike, modsFor, searchMenu, getFavoritos } from '@/lib/menu';
+import { logActivity } from '@/lib/activity';
 
-// ─── PIN DE ACCESO — cámbialo aquí ─────────────────────────────────────────
-const ACCESS_PIN = '1234';
-const SESSION_KEY = 'apex_caja_auth';
-
-// ─── PANTALLA PIN ───────────────────────────────────────────────────────────
-function PinGate({ onSuccess }: { onSuccess: () => void }) {
-  const [pin, setPin] = useState('');
-  const [error, setError] = useState(false);
-
-  const handleDigit = (d: string) => {
-    if (pin.length >= 4) return;
-    const next = pin + d;
-    setPin(next);
-    if (next.length === 4) {
-      if (next === ACCESS_PIN) {
-        sessionStorage.setItem(SESSION_KEY, '1');
-        onSuccess();
-      } else {
-        setError(true);
-        setTimeout(() => { setPin(''); setError(false); }, 800);
-      }
-    }
-  };
-
-  const handleDelete = () => setPin(p => p.slice(0, -1));
-
-  return (
-    <div className="fixed inset-0 bg-[#050505] flex flex-col items-center justify-center gap-10 text-white">
-      <Link href="/" className="absolute top-6 left-6 text-white/20 hover:text-white/60 transition-colors text-[9px] tracking-[0.4em] uppercase font-black">← Volver</Link>
-      <div className="flex flex-col items-center gap-3">
-        <div className="w-12 h-12 bg-white/5 rounded-full flex items-center justify-center mb-2">
-          <Lock size={20} className="text-white/40"/>
-        </div>
-        <p className="text-[10px] tracking-[0.6em] uppercase font-black text-neutral-500">Directorio</p>
-        <h1 className="font-serif italic text-4xl">Acceso Seguro.</h1>
-      </div>
-
-      {/* Puntos PIN */}
-      <motion.div
-        animate={error ? { x: [0, -10, 10, -10, 10, 0] } : {}}
-        transition={{ duration: 0.4 }}
-        className="flex gap-4"
-      >
-        {[0,1,2,3].map(i => (
-          <div key={i} className={`w-4 h-4 rounded-full border-2 transition-all duration-150 ${i < pin.length ? 'bg-white border-white' : 'border-white/20'} ${error ? 'border-red-500 bg-red-500' : ''}`}/>
-        ))}
-      </motion.div>
-
-      {/* Teclado numérico */}
-      <div className="grid grid-cols-3 gap-3 w-64">
-        {['1','2','3','4','5','6','7','8','9','','0','⌫'].map((d, i) => (
-          <button key={i} onClick={() => d === '⌫' ? handleDelete() : d ? handleDigit(d) : null}
-            className={`h-16 rounded-sm text-xl font-light transition-all active:scale-95 ${
-              d === '' ? 'pointer-events-none' :
-              d === '⌫' ? 'bg-white/5 text-white/40 hover:bg-white/10' :
-              'bg-white/[0.06] hover:bg-white/10 text-white'
-            }`}
-          >{d}</button>
-        ))}
-      </div>
-      {error && <p className="text-red-400 text-[10px] tracking-widest uppercase font-black">PIN incorrecto</p>}
-    </div>
-  );
-}
-
-// Html5QrcodeScanner se importa dinámicamente en el useEffect (requiere DOM)
-
-// ─── DATOS ─────────────────────────────────────────────────────────────────
-const MENU_DATA: Record<string, { id: number; name: string; price: number; sub: string }[]> = {
-  "Platos Principales": [
-    { id: 455, name: 'Menú del día', price: 6500, sub: 'Menús' },
-    { id: 696, name: 'Lomo a lo pobre', price: 8990, sub: 'Carnes' },
-    { id: 658, name: 'Pollo a lo pobre', price: 8990, sub: 'Carnes' },
-    { id: 444, name: 'Bife a lo pobre', price: 8990, sub: 'Carnes' },
-    { id: 450, name: 'Cazuela de Vacuno', price: 6900, sub: 'Guisos' },
-    { id: 435, name: 'Chorrillana doble', price: 15000, sub: 'Chorrillanas' },
-    { id: 709, name: 'Reineta', price: 8000, sub: 'Pescados' },
-  ],
-  "Bebestibles": [
-    { id: 494, name: 'Coca-Cola 350ml', price: 2000, sub: 'Gaseosas' },
-    { id: 628, name: 'Schop 1/2', price: 4000, sub: 'Alcohol' },
-    { id: 530, name: 'Vino ¾ misiones', price: 7500, sub: 'Vinos' },
-    { id: 707, name: 'Vino Tarapacá G.R.', price: 7500, sub: 'Vinos' },
-    { id: 622, name: 'Terremoto', price: 3500, sub: 'Tragos' },
-  ],
-  "Postres y Cafés": [
-    { id: 613, name: 'Danky Premium', price: 2300, sub: 'Helados' },
-    { id: 503, name: 'Café solo', price: 1600, sub: 'Calientes' },
-  ]
-};
-
-const TOP_PRODUCTOS = [
-  { name: 'Lomo a lo pobre', qty: 45 },
-  { name: 'Schop 1/2', qty: 38 },
-  { name: 'Chorrillana Doble', qty: 12 },
-];
+// PIN gate y autenticación viven en RouteGuard (lib/auth-context).
+// MENU_DATA viene desde @/lib/menu (fuente única de verdad)
 
 // ─── MAIN ──────────────────────────────────────────────────────────────────
 export default function ApexAdminCaja() {
-  const [authed, setAuthed] = useState(false);
-  useEffect(() => {
-    if (sessionStorage.getItem(SESSION_KEY) === '1') setAuthed(true);
-  }, []);
-  if (!authed) return <PinGate onSuccess={() => setAuthed(true)} />;
-
   return <CajaContent />;
 }
 
 function CajaContent() {
   const { tables: syncedTables, setTables } = useTables();
-  const [view, setView] = useState<'ventas' | 'mapa' | 'ia' | 'staff' | 'historial'>('ventas');
+  const [view, setView] = useState<'ventas' | 'mapa' | 'ia' | 'staff' | 'historial' | 'actividad'>('ventas');
+  // Actividad
+  const [activity, setActivity] = useState<any[]>([]);
+  const fetchActivity = useCallback(async () => {
+    try { const r = await fetch('/api/activity', { cache: 'no-store' }); if (r.ok) setActivity(await r.json()); } catch { /**/ }
+  }, []);
+  useEffect(() => { if (view === 'actividad') fetchActivity(); }, [view, fetchActivity]);
   const [showMovModal, setShowMovModal]   = useState(false);
   const [showArqueoModal, setShowArqueoModal] = useState(false);
   const [showManualOrder, setShowManualOrder] = useState(false);
   const [showCerrarCaja, setShowCerrarCaja]   = useState(false);
-  const [showScanner, setShowScanner]     = useState(false);
-
   const [manualStep, setManualStep]       = useState<1|2>(1);
   const [manualTable, setManualTable]     = useState<number|null>(null);
-  const [manualCategory, setManualCategory] = useState('Platos Principales');
+  const [manualCategory, setManualCategory] = useState<string>(MENU_CATS[0] || 'Sándwiches y Comidas');
+  const [manualSearch, setManualSearch] = useState('');
   const [manualItems, setManualItems]     = useState<any[]>([]);
 
   const [selectedMapTable, setSelectedMapTable] = useState<string|null>(null);
 
-  // Modificadores
-  const MODS = ['Sin cebolla','Sin sal','Sin ajo','Bien cocido','Término medio','Al punto','Extra salsa','Sin picante','Sin gluten','Aparte'];
-  const [modItem, setModItem]     = useState<any>(null); // ítem pendiente de modificar
+  // Modificadores — contextuales por categoría/subcategoría
+  const [modItem, setModItem]     = useState<any>(null);
   const [modSel, setModSel]       = useState<string[]>([]);
   const [modNote, setModNote]     = useState('');
+  const currentMods = modItem ? modsFor(modItem) : [];
   const openModifier = (item: any) => { setModItem(item); setModSel([]); setModNote(''); };
   const confirmModifier = () => {
     if (!modItem) return;
@@ -149,12 +56,41 @@ function CajaContent() {
   };
   const [tipPct, setTipPct]               = useState(10);
 
+  // Inventario + recetas (para food cost y descuento automático)
+  const [inventory, setInventory] = useState<InventoryProductLike[]>([]);
+  const [recipes, setRecipes]     = useState<Record<string, RecipeIngredient[]>>({});
+  const fetchInventory = useCallback(async () => {
+    const [p, r] = await Promise.all([
+      fetch('/api/inventory/products', { cache: 'no-store' }).then(r => r.json()).catch(() => []),
+      fetch('/api/recipes',             { cache: 'no-store' }).then(r => r.json()).catch(() => ({})),
+    ]);
+    setInventory(p); setRecipes(r || {});
+  }, []);
+  useEffect(() => {
+    fetchInventory();
+    const iv = setInterval(fetchInventory, 30000);
+    return () => clearInterval(iv);
+  }, [fetchInventory]);
+
+  const menuWithRecipes = useMemo(() => {
+    const out: typeof MENU_DATA = {};
+    for (const [cat, list] of Object.entries(MENU_DATA)) {
+      out[cat] = list.map(it => ({ ...it, recipe: recipes[String(it.id)] || it.recipe }));
+    }
+    return out;
+  }, [recipes]);
+
   // Historial
   const [historial, setHistorial] = useState<any[]>([]);
   const [histFiltro, setHistFiltro] = useState<'hoy'|'semana'|'todo'>('hoy');
+  const [histSearch, setHistSearch] = useState('');
+  // Anular venta
+  const [cancelTarget, setCancelTarget] = useState<any | null>(null);
+  const [cancelMotivo, setCancelMotivo] = useState('');
   const fetchHistorial = useCallback(async () => {
     try {
-      const res = await fetch('/api/history', { cache: 'no-store' });
+      // Cargamos todo para que Staff ROI y métricas sean correctas
+      const res = await fetch('/api/history?all=1', { cache: 'no-store' });
       if (res.ok) setHistorial(await res.json());
     } catch { /**/ }
   }, []);
@@ -167,91 +103,84 @@ function CajaContent() {
 
   const [arqueo, setArqueo] = useState({ b20:'', b10:'', b5:'', b2:'', b1:'', m500:'', m100:'', m50:'' });
 
-  // Scanner QR — import dinámico, cámara trasera directa para móvil
-  const [scanMsg, setScanMsg] = useState('');
-  useEffect(() => {
-    if (!showScanner) return;
-    let html5Qrcode: any;
-    let scanned = false;
-    import('html5-qrcode').then(({ Html5Qrcode }) => {
-      html5Qrcode = new Html5Qrcode("reader");
-      const onSuccess = async (decoded: string) => {
-        if (scanned) return;
-        scanned = true;
-        const orderId = decoded.trim();
-        const res = await fetch('/api/tables', {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ orderId, status: 'entregado' }),
-        });
-        const data = await res.json();
-        if (data.ok) {
-          setScanMsg('✓ Entregado');
-          // Forzar refresh inmediato del estado local
-          const fresh = await fetch('/api/tables', { cache: 'no-store' });
-          if (fresh.ok) setTables(await fresh.json());
-        } else {
-          setScanMsg(`✗ No encontrado: ${orderId}`);
-        }
-        setTimeout(() => {
-          html5Qrcode.stop().catch(() => {}).finally(() => { setShowScanner(false); setScanMsg(''); });
-        }, 1200);
-      };
-
-      html5Qrcode.start(
-        { facingMode: { exact: "environment" } },
-        { fps: 5, qrbox: { width: 200, height: 200 }, aspectRatio: 1.0, disableFlip: false },
-        onSuccess,
-        () => {}
-      ).catch(() => {
-        // iOS no siempre acepta "exact", reintenta sin exact
-        html5Qrcode.start(
-          { facingMode: "environment" },
-          { fps: 5, qrbox: { width: 200, height: 200 }, aspectRatio: 1.0 },
-          onSuccess,
-          () => {}
-        ).catch(() => {});
-      });
-    });
-    return () => {
-      try { if (html5Qrcode) html5Qrcode.stop().catch(() => {}); } catch { /**/ }
-    };
-  }, [showScanner, setTables]);
-
-  // Métricas
-  const { totalVentasTurno, mesasActivas, totalPersonas, comandaList, staffPerformance } = useMemo(() => {
-    let total = 0, personas = 0;
+  // Métricas (con food cost para margen del turno)
+  // staffPerformance ahora viene del HISTORIAL (ventas cerradas) + mesas activas
+  const { totalVentasTurno, mesasActivas, totalPersonas, comandaList, staffPerformance, foodCostTurno } = useMemo(() => {
+    let total = 0, personas = 0, fc = 0;
     const list: any[] = [];
-    const perf: Record<string,number> = {};
+    const perf: Record<string, { total: number; mesas: number; propinas: number }> = {};
+
+    // Sumar HISTORIAL (ventas ya cobradas → ROI real)
+    historial.forEach((h: any) => {
+      const w = h.waiter || 'Admin';
+      perf[w] ??= { total: 0, mesas: 0, propinas: 0 };
+      perf[w].total += (h.subtotal || h.total) || 0;
+      perf[w].mesas += 1;
+      perf[w].propinas += h.tip || 0;
+    });
+
+    // Mesas abiertas
     Object.entries(syncedTables).forEach(([num, t]: any) => {
       const mesaTotal = t.items?.reduce((s: number, i: any) => s + i.price, 0) || 0;
+      const mesaFc = (t.items || []).reduce((s: number, sold: any) => {
+        const menuItem = allMenuItems().find(m => m.id === sold.id);
+        if (!menuItem) return s;
+        const recipe = recipes[String(menuItem.id)] || menuItem.recipe || [];
+        return s + recipe.reduce((ss, ing) => {
+          const prod = inventory.find(p => p.id === ing.productId);
+          return ss + ((prod?.costo || 0) * ing.cantidad);
+        }, 0);
+      }, 0);
       if (t.items?.length > 0) {
-        total += mesaTotal; personas += (t.pax || 2);
-        if (t.waiter) perf[t.waiter] = (perf[t.waiter] || 0) + mesaTotal;
+        total += mesaTotal; personas += (t.pax || 2); fc += mesaFc;
+        // sumar al ROI mientras está abierta también
+        if (t.waiter) {
+          perf[t.waiter] ??= { total: 0, mesas: 0, propinas: 0 };
+          perf[t.waiter].total += mesaTotal;
+        }
         list.push({
           id: t.orderId || `APX-${num}`,
-          hora: new Date(t.startTime || Date.now()).toLocaleTimeString('es-CL', { hour:'2-digit', minute:'2-digit' }),
+          hora: new Date(t.startTime || Date.now()).toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' }),
           mesa: num, waiter: t.waiter || 'Admin',
           total: mesaTotal, items: t.items || [],
-          status: t.status || 'cocinando'
+          foodCost: Math.round(mesaFc),
+          ganancia: Math.round(mesaTotal - mesaFc),
+          status: t.status || 'cocinando',
         });
       }
     });
-    return { totalVentasTurno: total, mesasActivas: list.length, totalPersonas: personas, comandaList: list, staffPerformance: perf };
-  }, [syncedTables]);
+    return { totalVentasTurno: total, mesasActivas: list.length, totalPersonas: personas, comandaList: list, staffPerformance: perf, foodCostTurno: fc };
+  }, [syncedTables, recipes, inventory, historial]);
 
   const promedioVenta  = mesasActivas > 0 ? totalVentasTurno / mesasActivas  : 0;
   const promedioPersona = totalPersonas > 0 ? totalVentasTurno / totalPersonas : 0;
 
   // Checkout con método de pago
   const [checkoutData, setCheckoutData] = useState<{ tableId: string; subtotal: number; tip: number; total: number } | null>(null);
-  const [payMethod, setPayMethod] = useState<'efectivo'|'tarjeta'|'transferencia'>('efectivo');
+  const [payMethod, setPayMethod] = useState<'efectivo'|'tarjeta'|'transferencia'|'fiado'>('efectivo');
   const [cashReceived, setCashReceived] = useState('');
-  // Split bill
-  const [splitMode, setSplitMode] = useState(false);
+  const [tipCustom, setTipCustom] = useState('');
+  // Descuento
+  const [discPct, setDiscPct] = useState('');
+  const [discAmt, setDiscAmt] = useState('');
+  const [discReason, setDiscReason] = useState('');
+  // Fiado
+  const [fiadoCliente, setFiadoCliente] = useState<any | null>(null);
+  const [fiadoSearch, setFiadoSearch] = useState('');
+  const [clientes, setClientes] = useState<any[]>([]);
+  useEffect(() => {
+    fetch('/api/clientes', { cache: 'no-store' }).then(r => r.json()).then(setClientes).catch(() => {});
+  }, [checkoutData]);
+  // Recibo para imprimir
+  const [printReceipt, setPrintReceipt] = useState<any | null>(null);
+  // Split bill (3 modos)
+  type SplitMode = 'none' | 'even' | 'byItem';
+  const [splitMode, setSplitMode] = useState<SplitMode>('none');
   const [splitN, setSplitN] = useState(2);
   type SplitPart = { metodo: 'efectivo'|'tarjeta'|'transferencia'; monto: string };
   const [splitParts, setSplitParts] = useState<SplitPart[]>([]);
+  const [paidItemIds, setPaidItemIds] = useState<Set<number>>(new Set());
+
   const initSplit = (n: number, total: number) => {
     const base = Math.floor(total / n);
     const resto = total - base * (n - 1);
@@ -266,15 +195,63 @@ function CajaContent() {
     setCheckoutData({ tableId: id, subtotal: sub, tip, total: sub + tip });
     setPayMethod('efectivo');
     setCashReceived('');
-    setSplitMode(false);
+    setTipCustom('');
+    setDiscPct(''); setDiscAmt(''); setDiscReason('');
+    setFiadoCliente(null); setFiadoSearch('');
+    setSplitMode('none');
     setSplitN(2);
     setSplitParts([]);
+    setPaidItemIds(new Set());
   };
 
+  // Total con descuento aplicado
+  const checkoutTotals = useMemo(() => {
+    if (!checkoutData) return null;
+    const sub = checkoutData.subtotal;
+    const pct = parseFloat(discPct) || 0;
+    const amt = parseInt(discAmt) || 0;
+    const descMonto = Math.min(sub, Math.round(sub * pct / 100) + amt);
+    const subConDesc = Math.max(0, sub - descMonto);
+    const tip = Math.round(subConDesc * tipPct / 100);
+    const total = subConDesc + tip;
+    return { sub, descMonto, subConDesc, tip, total };
+  }, [checkoutData, discPct, discAmt, tipPct]);
+
   const confirmCheckout = async () => {
-    if (!checkoutData) return;
-    const { tableId, subtotal, tip, total } = checkoutData;
+    if (!checkoutData || !checkoutTotals) return;
+    const { tableId } = checkoutData;
+    const { sub: subtotal, descMonto, subConDesc, tip, total } = checkoutTotals;
     const t = syncedTables[tableId];
+    const items = t?.items || [];
+
+    // Si es fiado, cargar al cliente
+    if (payMethod === 'fiado') {
+      if (!fiadoCliente) { alert('Selecciona o crea un cliente para fiar'); return; }
+      await fetch('/api/clientes', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: fiadoCliente.id, cargo: total, detalle: `Mesa ${tableId} · ${t?.orderId || ''}` }),
+      });
+    }
+
+    // 1) Calcular food cost de la mesa con recetas vigentes
+    let foodCost = 0;
+    const consumos: { productId: string; productName: string; cantidad: number; costoTotal: number }[] = [];
+    items.forEach((sold: any) => {
+      const menuItem = allMenuItems().find(m => m.id === sold.id);
+      if (!menuItem) return;
+      const recipe = recipes[String(menuItem.id)] || menuItem.recipe || [];
+      recipe.forEach(ing => {
+        const prod = inventory.find(p => p.id === ing.productId);
+        if (!prod) return;
+        const c = prod.costo * ing.cantidad;
+        foodCost += c;
+        consumos.push({ productId: prod.id, productName: prod.nombre, cantidad: ing.cantidad, costoTotal: c });
+      });
+    });
+
+    // 2) Guardar venta en historial (con food cost, ganancia y descuento)
+    const hora = new Date().toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' });
     await fetch('/api/history', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -282,17 +259,66 @@ function CajaContent() {
         mesa: tableId,
         waiter: t?.waiter || 'Admin',
         orderId: t?.orderId,
-        items: t?.items || [],
-        subtotal, tip, total,
-        metodoPago: splitMode ? 'dividido' : payMethod,
+        items,
+        subtotal: subConDesc,
+        subtotalOriginal: subtotal,
+        descuento: descMonto,
+        descuentoMotivo: descMonto > 0 ? discReason || 'Sin motivo' : undefined,
+        tip, total,
+        foodCost: Math.round(foodCost),
+        ganancia: Math.round(subConDesc - foodCost),
+        metodoPago: splitMode !== 'none' ? 'dividido' : payMethod,
         propinaPct: tipPct,
-        split: splitMode ? splitParts : null,
+        split: splitMode !== 'none' ? splitParts : null,
+        cliente: fiadoCliente ? { id: fiadoCliente.id, nombre: fiadoCliente.nombre } : undefined,
+        hora,
       }),
     });
+
+    // 3) Descontar inventario y registrar movimientos de consumo
+    await Promise.all(consumos.map(async c => {
+      await fetch('/api/inventory/products', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: c.productId, stockDelta: -c.cantidad }),
+      });
+      await fetch('/api/inventory/movements', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          tipo: 'consumo',
+          productoId: c.productId,
+          productoNombre: c.productName,
+          cantidad: c.cantidad,
+          costoTotal: c.costoTotal,
+          motivo: `Mesa ${tableId} · ${t?.orderId || ''}`,
+        }),
+      });
+    }));
+
+    // 4) Liberar la mesa + imprimir recibo
     const n = { ...syncedTables }; delete n[tableId];
     await setTables(n);
+    // Preparar recibo
+    setPrintReceipt({
+      mesa: tableId, orderId: t?.orderId, waiter: t?.waiter,
+      items, subtotal, descMonto, descReason: discReason, subConDesc,
+      tipPct, tip, total, payMethod,
+      cliente: fiadoCliente?.nombre,
+      cashReceived: parseInt(cashReceived) || 0,
+      vuelto: payMethod === 'efectivo' && cashReceived ? Math.max(0, parseInt(cashReceived) - total) : 0,
+      hora, fecha: new Date().toLocaleDateString('es-CL'),
+    });
     setCheckoutData(null);
     setSelectedMapTable(null);
+    fetchInventory();
+    fetchHistorial();
+    logActivity('checkout', `Mesa ${tableId} · ${t?.orderId || ''} · $${total.toLocaleString('es-CL')} · ${splitMode !== 'none' ? 'dividido' : payMethod}${descMonto > 0 ? ` · desc $${descMonto.toLocaleString('es-CL')}` : ''}`);
+    // Disparar impresión
+    setTimeout(() => {
+      try { window.print(); } catch { /**/ }
+      setTimeout(() => setPrintReceipt(null), 1500);
+    }, 300);
   };
 
   const checkoutTable = (id: string) => openCheckout(id);
@@ -304,7 +330,7 @@ function CajaContent() {
   const confirmManualOrder = async () => {
     if (!manualTable || !manualItems.length) return;
     const ex = syncedTables[manualTable];
-    const orderId = ex?.orderId || `MAN-${Math.random().toString(36).substr(2,4).toUpperCase()}`;
+    const orderId = ex?.orderId || `MAN-${Math.random().toString(36).substring(2,6).toUpperCase()}`;
     const newTables = { ...syncedTables, [manualTable]: {
       items: [...(ex?.items || []), ...manualItems],
       startTime: ex?.startTime || Date.now(),
@@ -314,7 +340,7 @@ function CajaContent() {
     }};
     await setTables(newTables);
     setPrintOrder({ mesa: manualTable, orderId, items: manualItems, waiter: 'Administración' });
-    setShowManualOrder(false); setManualStep(1); setManualTable(null); setManualItems([]); setManualCategory('Platos Principales');
+    setShowManualOrder(false); setManualStep(1); setManualTable(null); setManualItems([]); setManualCategory(MENU_CATS[0] || 'Sándwiches y Comidas'); setManualSearch('');
     setTimeout(() => { if (typeof window !== 'undefined') window.print(); setTimeout(() => setPrintOrder(null), 1500); }, 400);
   };
 
@@ -354,6 +380,37 @@ function CajaContent() {
 
   const openManualOrder = () => { setShowManualOrder(true); setManualStep(1); setManualItems([]); setManualTable(null); };
 
+  // ─── ATAJOS DE TECLADO ───────────────────────────────────────────────────
+  // F1 — pedido manual · F2 — nuevo movimiento · F3 — arqueo · F4 — cerrar caja
+  // ESC — cerrar cualquier modal · Ctrl+B — backup
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      // Ignorar si está tipeando en un input/textarea
+      const tag = (e.target as HTMLElement)?.tagName?.toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || tag === 'select') {
+        if (e.key !== 'Escape') return;
+      }
+      if (e.key === 'Escape') {
+        setShowManualOrder(false); setShowMovModal(false); setShowArqueoModal(false);
+        setShowCerrarCaja(false); setCheckoutData(null); setCancelTarget(null);
+        setSelectedMapTable(null); setModItem(null);
+      } else if (e.key === 'F1') { e.preventDefault(); openManualOrder(); }
+      else if (e.key === 'F2') { e.preventDefault(); setShowMovModal(true); }
+      else if (e.key === 'F3') { e.preventDefault(); setShowArqueoModal(true); }
+      else if (e.key === 'F4') { e.preventDefault(); setShowCerrarCaja(true); }
+      else if (e.key === 'F5') { e.preventDefault(); fetchHistorial(); fetchInventory(); }
+      else if ((e.ctrlKey || e.metaKey) && e.key === 'b') { e.preventDefault(); fetch('/api/backup', { method: 'POST' }); }
+      // Atajos de vista
+      else if ((e.ctrlKey || e.metaKey) && e.key === '1') { e.preventDefault(); setView('ventas'); }
+      else if ((e.ctrlKey || e.metaKey) && e.key === '2') { e.preventDefault(); setView('mapa'); }
+      else if ((e.ctrlKey || e.metaKey) && e.key === '3') { e.preventDefault(); setView('historial'); }
+      else if ((e.ctrlKey || e.metaKey) && e.key === '4') { e.preventDefault(); setView('ia'); }
+      else if ((e.ctrlKey || e.metaKey) && e.key === '5') { e.preventDefault(); setView('staff'); }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [fetchHistorial, fetchInventory]);
+
   // ─── RENDER ───────────────────────────────────────────────────────────────
   return (
     <div className="min-h-screen bg-[#050505] text-white font-sans selection:bg-white selection:text-black">
@@ -371,11 +428,12 @@ function CajaContent() {
         </Link>
         <nav className="space-y-2 flex-1">
           {([
-            { id:'ventas',   icon:<Wallet size={18}/>,    label:'Ventas / Caja' },
-            { id:'mapa',     icon:<LayoutGrid size={18}/>, label:'Mapeo Mesas' },
-            { id:'historial',icon:<Calendar size={18}/>,  label:'Historial' },
-            { id:'ia',       icon:<TrendingUp size={18}/>, label:'Análisis IA' },
-            { id:'staff',    icon:<Users size={18}/>,      label:'Staff ROI' },
+            { id:'ventas',     icon:<Wallet size={18}/>,    label:'Ventas / Caja' },
+            { id:'mapa',       icon:<LayoutGrid size={18}/>, label:'Mapeo Mesas' },
+            { id:'historial',  icon:<Calendar size={18}/>,  label:'Historial' },
+            { id:'ia',         icon:<TrendingUp size={18}/>, label:'Análisis IA' },
+            { id:'staff',      icon:<Users size={18}/>,      label:'Staff ROI' },
+            { id:'actividad',  icon:<Sparkles size={18}/>,   label:'Actividad' },
           ] as const).map(({ id, icon, label }) => (
             <button key={id} onClick={() => setView(id)}
               className={`flex items-center gap-4 w-full p-4 rounded-sm transition-all ${view===id ? 'bg-white/5 text-white' : 'text-white/20 hover:text-white'}`}
@@ -383,11 +441,31 @@ function CajaContent() {
               {icon}<span className="text-[9px] tracking-widest uppercase font-black">{label}</span>
             </button>
           ))}
+          <div className="border-t border-white/5 my-3"/>
+          <Link href="/admin/clientes" className="flex items-center gap-4 w-full p-4 rounded-sm text-white/20 hover:text-white transition-all">
+            <Users size={18}/><span className="text-[9px] tracking-widest uppercase font-black">Clientes / Fiado</span>
+          </Link>
+          <Link href="/admin/mesas" className="flex items-center gap-4 w-full p-4 rounded-sm text-white/20 hover:text-white transition-all">
+            <LayoutGrid size={18}/><span className="text-[9px] tracking-widest uppercase font-black">Plano Mesas</span>
+          </Link>
+          <Link href="/admin/backup" className="flex items-center gap-4 w-full p-4 rounded-sm text-white/20 hover:text-white transition-all">
+            <Filter size={18}/><span className="text-[9px] tracking-widest uppercase font-black">Respaldos</span>
+          </Link>
         </nav>
-        <button onClick={() => setShowScanner(true)} className="p-4 bg-emerald-500/10 border border-emerald-500/20 text-emerald-500 rounded-sm flex items-center gap-3 hover:bg-emerald-500 hover:text-black transition-all mb-4">
-          <Camera size={18}/><span className="text-[9px] font-black uppercase tracking-widest">Scanner Cocina</span>
-        </button>
-        <div className="pt-8 border-t border-white/5 opacity-20">
+        <div className="pt-4 border-t border-white/5 mt-4">
+          <p className="text-[7px] uppercase tracking-widest text-neutral-600 font-bold mb-2">Atajos teclado</p>
+          <div className="grid grid-cols-2 gap-1 text-[8px] text-neutral-500">
+            <span>F1 Pedido</span>
+            <span>F2 Mov.</span>
+            <span>F3 Arqueo</span>
+            <span>F4 Cierre Z</span>
+            <span>F5 Refresh</span>
+            <span>⌘B Backup</span>
+            <span>⌘1-5 Vista</span>
+            <span>ESC Cerrar</span>
+          </div>
+        </div>
+        <div className="pt-4 border-t border-white/5 opacity-20">
           <p className="text-[7px] uppercase tracking-widest text-center">Version Elite 2.0</p>
         </div>
       </aside>
@@ -403,6 +481,7 @@ function CajaContent() {
           <span className="font-serif italic text-lg tracking-tighter">Festival.</span>
         </Link>
         <div className="flex items-center gap-2">
+          <StoreBar compact/>
           <button onClick={openManualOrder} className="flex items-center gap-1.5 bg-white text-black px-3 py-1.5 text-[9px] font-black uppercase tracking-widest">
             <Plus size={11}/> Pedido
           </button>
@@ -441,7 +520,8 @@ function CajaContent() {
             <p className="text-[10px] tracking-[0.5em] text-neutral-500 uppercase font-bold mb-2">Operational Command</p>
             <h1 className="text-5xl md:text-7xl font-serif italic">Administración.</h1>
           </div>
-          <div className="flex gap-3">
+          <div className="flex gap-3 items-center">
+            <StoreBar/>
             <Link href="/admin/reporte" className="flex items-center gap-2 px-6 py-3 border border-white/10 text-[9px] font-bold uppercase tracking-widest hover:bg-white/5 transition-all">
               <Download size={14}/> Reporte PDF
             </Link>
@@ -452,15 +532,22 @@ function CajaContent() {
         </header>
 
         {/* ── STATS ── */}
-        {/* Desktop: 5 columnas | Mobile: 2x2 + total abajo */}
-        <div className="grid grid-cols-2 md:grid-cols-5 gap-px mb-4 md:mb-12 border border-white/5 bg-white/[0.02] p-px mx-3 md:mx-0 mt-3 md:mt-0">
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-px mb-2 md:mb-3 border border-white/5 bg-white/[0.02] p-px mx-3 md:mx-0 mt-3 md:mt-0">
           <StatCardMini label="Mesas" val={mesasActivas} sub="Activas"/>
           <StatCardMini label="Ticket" val={`$${Math.round(promedioVenta).toLocaleString('es-CL')}`} sub="Promedio"/>
           <StatCardMini label="Pax" val={totalPersonas} sub="Personas"/>
-          <StatCardMini label="x Persona" val={`$${Math.round(promedioPersona).toLocaleString('es-CL')}`} sub="Promedio"/>
-          <div className="col-span-2 md:col-span-1">
-            <StatCardMini label="Total Turno" val={`$${totalVentasTurno.toLocaleString('es-CL')}`} sub="Total Neto" highlight/>
-          </div>
+          <StatCardMini label="x Persona" val={`$${Math.round(promedioPersona).toLocaleString('es-CL')}`} sub="Por comensal"/>
+        </div>
+        {/* Food cost row */}
+        <div className="grid grid-cols-3 gap-px mb-4 md:mb-12 border border-white/5 bg-white/[0.02] p-px mx-3 md:mx-0">
+          <StatCardMini label="Venta turno" val={`$${totalVentasTurno.toLocaleString('es-CL')}`} sub="Total bruto"/>
+          <StatCardMini label="Food cost" val={`$${Math.round(foodCostTurno).toLocaleString('es-CL')}`} sub="Costo recetas"/>
+          <StatCardMini
+            label="Ganancia"
+            val={`$${Math.round(totalVentasTurno - foodCostTurno).toLocaleString('es-CL')}`}
+            sub={`${totalVentasTurno > 0 ? (((totalVentasTurno - foodCostTurno) / totalVentasTurno) * 100).toFixed(0) : 0}% margen`}
+            highlight
+          />
         </div>
 
         {/* ── FILTROS — solo desktop ── */}
@@ -484,9 +571,6 @@ function CajaContent() {
           </button>
           <button onClick={() => setShowArqueoModal(true)} className="shrink-0 px-3 py-2 border border-white/10 text-[9px] text-white/50 font-black uppercase tracking-wider">
             Arqueo
-          </button>
-          <button onClick={() => setShowScanner(true)} className="shrink-0 flex items-center gap-1.5 px-3 py-2 border border-white/10 text-[9px] text-white/50 font-black uppercase tracking-wider">
-            <Camera size={11}/> Scanner
           </button>
         </div>
 
@@ -616,36 +700,86 @@ function CajaContent() {
             </motion.div>
           )}
 
-          {/* ── IA ── */}
-          {view === 'ia' && (
-            <motion.div key="ia" className="grid grid-cols-1 md:grid-cols-2 gap-4 md:gap-8 px-3 md:px-0">
-              <div className="p-6 md:p-10 border border-white/5 bg-white/[0.02]">
-                <div className="flex items-center gap-3 mb-8"><Package size={16} className="text-neutral-500"/><p className="text-[10px] tracking-[0.4em] text-neutral-500 uppercase font-black">Star Products</p></div>
-                <div className="space-y-6">
-                  {TOP_PRODUCTOS.map((p, i) => (
-                    <div key={i} className="flex justify-between items-center">
-                      <div><p className="text-[11px] uppercase tracking-widest font-black text-white">{p.name}</p><p className="text-[8px] text-neutral-600 uppercase">Efficiency Ranking</p></div>
-                      <div className="flex items-center gap-3"><span className="font-serif italic text-lg">{p.qty} uds</span><ArrowUpRight size={14} className="text-emerald-500"/></div>
-                    </div>
-                  ))}
+          {/* ── ANÁLISIS DE MARGEN ── */}
+          {view === 'ia' && (() => {
+            const itemsAnalysis = allMenuItems()
+              .map(it => {
+                const recipe = recipes[String(it.id)] || it.recipe || [];
+                const c = recipe.reduce((s, ing) => {
+                  const p = inventory.find(p => p.id === ing.productId);
+                  return s + ((p?.costo || 0) * ing.cantidad);
+                }, 0);
+                return { ...it, cost: c, margin: it.price > 0 ? ((it.price - c) / it.price) * 100 : 0, hasRecipe: recipe.length > 0 };
+              })
+              .filter(x => x.hasRecipe)
+              .sort((a, b) => b.margin - a.margin);
+
+            const topMargin = itemsAnalysis.slice(0, 5);
+            const worstMargin = [...itemsAnalysis].reverse().slice(0, 5);
+
+            return (
+              <motion.div key="ia" className="grid grid-cols-1 md:grid-cols-2 gap-4 md:gap-8 px-3 md:px-0">
+                <div className="p-6 md:p-10 border border-white/5 bg-white/[0.02]">
+                  <div className="flex items-center gap-3 mb-6">
+                    <Package size={16} className="text-emerald-400"/>
+                    <p className="text-[10px] tracking-[0.4em] text-emerald-400 uppercase font-black">Mejores Márgenes</p>
+                  </div>
+                  <div className="space-y-4">
+                    {topMargin.map((p, i) => (
+                      <div key={p.id} className="flex justify-between items-center">
+                        <div>
+                          <p className="text-[11px] uppercase tracking-widest font-black text-white">{p.name}</p>
+                          <p className="text-[8px] text-neutral-600 uppercase">${p.price.toLocaleString('es-CL')} · costo ${Math.round(p.cost).toLocaleString('es-CL')}</p>
+                        </div>
+                        <span className="font-serif italic text-2xl text-emerald-400">{p.margin.toFixed(0)}%</span>
+                      </div>
+                    ))}
+                    {topMargin.length === 0 && <p className="text-neutral-700 italic text-sm">Define recetas en Inventario para ver análisis.</p>}
+                  </div>
                 </div>
-              </div>
-              <div className="p-6 md:p-10 border border-white/5 bg-white/[0.01]">
-                <h3 className="text-[10px] font-black uppercase tracking-[0.3em] mb-8 flex items-center gap-2"><Sparkles size={14}/> Analítica Predictiva</h3>
-                <p className="text-xs text-neutral-500 leading-relaxed uppercase tracking-widest">El sistema detecta un aumento del 20% en pedidos de Lomo. Sugerencia: Reforzar estación de carnes.</p>
-              </div>
-            </motion.div>
-          )}
+
+                <div className="p-6 md:p-10 border border-white/5 bg-white/[0.01]">
+                  <div className="flex items-center gap-3 mb-6">
+                    <Sparkles size={14} className="text-red-400"/>
+                    <h3 className="text-[10px] tracking-[0.4em] text-red-400 uppercase font-black">A Revisar</h3>
+                  </div>
+                  <div className="space-y-4">
+                    {worstMargin.map(p => (
+                      <div key={p.id} className="flex justify-between items-center">
+                        <div>
+                          <p className="text-[11px] uppercase tracking-widest font-black text-white">{p.name}</p>
+                          <p className="text-[8px] text-neutral-600 uppercase">${p.price.toLocaleString('es-CL')} · costo ${Math.round(p.cost).toLocaleString('es-CL')}</p>
+                        </div>
+                        <span className={`font-serif italic text-2xl ${p.margin < 30 ? 'text-red-400' : 'text-orange-400'}`}>{p.margin.toFixed(0)}%</span>
+                      </div>
+                    ))}
+                    {worstMargin.length === 0 && <p className="text-neutral-700 italic text-sm">Sin datos.</p>}
+                  </div>
+                </div>
+              </motion.div>
+            );
+          })()}
 
           {/* ── HISTORIAL ── */}
           {view === 'historial' && (() => {
             const hoy = new Date().toLocaleDateString('es-CL');
             const hace7 = new Date(Date.now() - 7*24*60*60*1000).toLocaleDateString('es-CL');
+            const q = histSearch.trim().toLowerCase();
             const filtered = historial.filter(h => {
               if (histFiltro === 'hoy')    return h.fecha === hoy;
               if (histFiltro === 'semana') return h.fecha >= hace7;
               return true;
-            }).sort((a,b) => (b.id||0) - (a.id||0));
+            }).filter(h => {
+              if (!q) return true;
+              return (
+                String(h.mesa || '').toLowerCase().includes(q) ||
+                (h.waiter || '').toLowerCase().includes(q) ||
+                (h.orderId || '').toLowerCase().includes(q) ||
+                String(h.total || '').includes(q) ||
+                (h.metodoPago || '').includes(q) ||
+                (h.cliente?.nombre || '').toLowerCase().includes(q)
+              );
+            }).sort((a,b) => String(b.id||'').localeCompare(String(a.id||'')));
             const totalFiltrado = filtered.reduce((s,h) => s + (h.total||0), 0);
             const porMetodo: Record<string,number> = {};
             filtered.forEach(h => { if (h.metodoPago) porMetodo[h.metodoPago] = (porMetodo[h.metodoPago]||0) + (h.total||0); });
@@ -659,6 +793,15 @@ function CajaContent() {
                     >{f==='hoy'?'Hoy':f==='semana'?'Últimos 7 días':'Todo'}</button>
                   ))}
                   <button onClick={fetchHistorial} className="ml-auto px-4 py-2 text-[9px] font-black uppercase tracking-widest border border-white/10 text-white/40 hover:border-white/30 transition-all">↻ Actualizar</button>
+                </div>
+
+                {/* Buscador */}
+                <div className="flex items-center gap-2 mb-6 border border-white/10 px-3 py-2 bg-white/[0.02]">
+                  <Search size={13} className="text-white/30"/>
+                  <input value={histSearch} onChange={e => setHistSearch(e.target.value)}
+                    placeholder="Buscar mesa, garzón, ID, método, cliente, monto..."
+                    className="flex-1 bg-transparent outline-none text-[11px] text-white placeholder-white/20"/>
+                  {histSearch && <button onClick={() => setHistSearch('')} className="text-white/30 hover:text-white"><X size={12}/></button>}
                 </div>
 
                 {/* Resumen por método */}
@@ -687,40 +830,65 @@ function CajaContent() {
                     <p className="text-center py-20 text-neutral-700 italic text-sm">Sin registros para este período.</p>
                   )}
                   {filtered.map((h, i) => (
-                    <div key={h.id||i} className="border-b border-white/[0.03] hover:bg-white/[0.01] transition-colors">
+                    <div key={`${h.id||''}-${i}`} className={`border-b border-white/[0.03] hover:bg-white/[0.01] transition-colors ${h.anulado ? 'opacity-50 bg-red-500/[0.03]' : ''}`}>
                       {/* Mobile */}
                       <div className="md:hidden p-4">
                         <div className="flex justify-between items-start mb-2">
-                          <div>
-                            <p className="text-[10px] font-black uppercase tracking-widest text-white">Mesa {h.mesa} · {h.waiter||'Admin'}</p>
+                          <div className="min-w-0">
+                            <p className="text-[10px] font-black uppercase tracking-widest text-white flex items-center gap-2">
+                              {h.anulado && <span className="text-red-400 bg-red-500/10 px-1.5 py-0.5 text-[8px]">ANULADA</span>}
+                              Mesa {h.mesa} · {h.waiter||'Admin'}
+                            </p>
                             <p className="text-[9px] text-neutral-600 font-mono">{h.orderId} · {h.fecha} {h.hora||''}</p>
+                            {h.descuento > 0 && <p className="text-[9px] text-red-400">−${h.descuento.toLocaleString('es-CL')} {h.descuentoMotivo}</p>}
+                            {h.cliente && <p className="text-[9px] text-amber-400">📒 {h.cliente.nombre}</p>}
+                            {h.anuladoMotivo && <p className="text-[9px] text-red-400">Motivo: {h.anuladoMotivo}</p>}
                           </div>
-                          <span className={`text-[8px] font-black uppercase px-2 py-0.5 rounded-sm ${
+                          <span className={`text-[8px] font-black uppercase px-2 py-0.5 rounded-sm shrink-0 ${
                             h.metodoPago==='efectivo'   ? 'bg-emerald-500/10 text-emerald-400' :
                             h.metodoPago==='tarjeta'    ? 'bg-blue-500/10 text-blue-400' :
                             h.metodoPago==='transferencia' ? 'bg-purple-500/10 text-purple-400' :
+                            h.metodoPago==='fiado'      ? 'bg-amber-500/10 text-amber-400' :
                             'bg-white/5 text-white/30'
                           }`}>{h.metodoPago||'—'}</span>
                         </div>
                         <div className="flex justify-between items-end">
                           <p className="text-[9px] text-neutral-600">{h.items?.length||0} items · propina {h.propinaPct||0}%</p>
-                          <p className="font-serif italic text-xl text-white">${(h.total||0).toLocaleString('es-CL')}</p>
+                          <div className="flex items-center gap-3">
+                            <p className={`font-serif italic text-xl ${h.anulado ? 'line-through text-white/30' : 'text-white'}`}>${(h.total||0).toLocaleString('es-CL')}</p>
+                            {!h.anulado && (
+                              <button onClick={() => { setCancelTarget(h); setCancelMotivo(''); }}
+                                className="text-red-900 active:text-red-400 p-1" title="Anular">
+                                <Ban size={14}/>
+                              </button>
+                            )}
+                          </div>
                         </div>
                       </div>
                       {/* Desktop */}
-                      <div className="hidden md:grid grid-cols-7 items-center px-8 py-5 text-[11px]">
-                        <span className="font-mono text-white/50">{h.orderId||'—'}</span>
+                      <div className="hidden md:grid grid-cols-[1fr_80px_60px_80px_140px_100px_140px_40px] items-center gap-3 px-6 py-4 text-[11px]">
+                        <span className="font-mono text-white/50 truncate">
+                          {h.anulado && <span className="text-red-400 bg-red-500/10 px-1.5 py-0.5 text-[8px] mr-2">ANULADA</span>}
+                          {h.orderId||'—'}
+                        </span>
                         <span className="text-neutral-500">{h.fecha}</span>
                         <span className="text-neutral-500">{h.hora||''}</span>
                         <span className="font-serif italic text-lg text-white">Mesa {h.mesa||'—'}</span>
-                        <span className="uppercase tracking-widest text-neutral-400 font-bold text-[9px]">{h.waiter||'Admin'}</span>
+                        <span className="uppercase tracking-widest text-neutral-400 font-bold text-[9px] truncate">{h.waiter||'Admin'}</span>
                         <span className={`text-[9px] font-black uppercase px-2 py-0.5 rounded-sm w-fit ${
                           h.metodoPago==='efectivo'   ? 'bg-emerald-500/10 text-emerald-400' :
                           h.metodoPago==='tarjeta'    ? 'bg-blue-500/10 text-blue-400' :
                           h.metodoPago==='transferencia' ? 'bg-purple-500/10 text-purple-400' :
+                          h.metodoPago==='fiado'      ? 'bg-amber-500/10 text-amber-400' :
                           'bg-white/5 text-white/30'
                         }`}>{h.metodoPago||'—'}</span>
-                        <span className="font-serif italic text-2xl text-white text-right">${(h.total||0).toLocaleString('es-CL')}</span>
+                        <span className={`font-serif italic text-xl text-right ${h.anulado ? 'line-through text-white/30' : 'text-white'}`}>${(h.total||0).toLocaleString('es-CL')}</span>
+                        {!h.anulado ? (
+                          <button onClick={() => { setCancelTarget(h); setCancelMotivo(''); }}
+                            className="text-red-900 hover:text-red-400 transition-all" title="Anular venta">
+                            <Ban size={14}/>
+                          </button>
+                        ) : <span/>}
                       </div>
                     </div>
                   ))}
@@ -730,20 +898,88 @@ function CajaContent() {
           })()}
 
           {/* ── STAFF ── */}
-          {view === 'staff' && (
-            <motion.div key="staff" className="bg-white/[0.01] border border-white/5 p-6 md:p-12 mx-3 md:mx-0">
-              <div className="flex items-center gap-3 mb-8"><Users size={16} className="text-neutral-500"/><p className="text-[10px] tracking-[0.4em] text-neutral-500 uppercase font-black">Staff ROI</p></div>
-              <div className="space-y-4">
-                {Object.entries(staffPerformance).sort((a,b)=>(b[1] as number)-(a[1] as number)).map(([name, total], i) => (
-                  <div key={i} className="flex justify-between items-center py-4 border-b border-white/5">
-                    <div>
-                      <p className="text-[11px] uppercase font-black tracking-widest text-white">{name}</p>
-                      <p className="text-[8px] text-neutral-600 uppercase">Generated Revenue</p>
+          {view === 'staff' && (() => {
+            const sorted = Object.entries(staffPerformance).sort((a, b) => (b[1] as any).total - (a[1] as any).total);
+            const maxTotal = sorted.length > 0 ? (sorted[0][1] as any).total : 0;
+            const totalStaff = sorted.reduce((s, [, d]) => s + (d as any).total, 0);
+            return (
+              <motion.div key="staff" className="bg-white/[0.01] border border-white/5 p-6 md:p-12 mx-3 md:mx-0">
+                <div className="flex items-center justify-between mb-8">
+                  <div className="flex items-center gap-3">
+                    <Users size={16} className="text-neutral-500"/>
+                    <p className="text-[10px] tracking-[0.4em] text-neutral-500 uppercase font-black">Staff ROI · Rendimiento histórico</p>
+                  </div>
+                  <button onClick={fetchHistorial} className="text-[8px] uppercase tracking-widest text-white/40 hover:text-white border border-white/10 px-3 py-1">↻ Actualizar</button>
+                </div>
+                <div className="space-y-3">
+                  {sorted.map(([name, d]: any, i: number) => {
+                    const promedio = d.mesas > 0 ? d.total / d.mesas : 0;
+                    const pct = maxTotal > 0 ? (d.total / maxTotal) * 100 : 0;
+                    return (
+                      <div key={`${name}-${i}`} className="p-4 md:p-5 border border-white/[0.05] bg-white/[0.01]">
+                        <div className="flex items-start justify-between gap-4 mb-3">
+                          <div className="flex items-center gap-3 min-w-0">
+                            <span className={`text-[10px] font-black w-7 h-7 flex items-center justify-center rounded-full ${i === 0 ? 'bg-emerald-500 text-black' : i === 1 ? 'bg-white/20 text-white' : 'bg-white/5 text-white/40'}`}>{i + 1}</span>
+                            <div className="min-w-0">
+                              <p className="text-[12px] uppercase font-black tracking-widest text-white truncate">{name}</p>
+                              <p className="text-[9px] text-neutral-500 mt-0.5">{d.mesas} mesas · prom ${Math.round(promedio).toLocaleString('es-CL')} · propinas ${Math.round(d.propinas || 0).toLocaleString('es-CL')}</p>
+                            </div>
+                          </div>
+                          <div className="text-right shrink-0">
+                            <p className="font-serif italic text-2xl text-white">${Math.round(d.total).toLocaleString('es-CL')}</p>
+                            <p className="text-[8px] text-neutral-600 uppercase">Generado</p>
+                          </div>
+                        </div>
+                        <div className="h-1 bg-white/5 rounded-full overflow-hidden">
+                          <div className={`h-full transition-all duration-700 ${i === 0 ? 'bg-emerald-400' : 'bg-white/40'}`} style={{ width: `${pct}%` }}/>
+                        </div>
+                      </div>
+                    );
+                  })}
+                  {sorted.length === 0 && <p className="text-neutral-700 text-center italic text-sm py-12">Esperando primeras ventas para mostrar ROI…</p>}
+                  {sorted.length > 0 && (
+                    <p className="text-[10px] text-neutral-500 text-center mt-4">
+                      Total equipo: <span className="text-white font-bold">${Math.round(totalStaff).toLocaleString('es-CL')}</span> · {sorted.length} garzones activos
+                    </p>
+                  )}
+                </div>
+              </motion.div>
+            );
+          })()}
+
+          {/* ── CONSOLIDADO MULTI-SUCURSAL ── */}
+          {/* ── ACTIVIDAD ── */}
+          {view === 'actividad' && (
+            <motion.div key="actividad" initial={{ opacity:0 }} animate={{ opacity:1 }} className="px-3 md:px-0">
+              <div className="flex items-center justify-between mb-4">
+                <p className="text-[10px] uppercase tracking-widest font-black text-neutral-500">Audit Log · últimos {activity.length} eventos</p>
+                <button onClick={fetchActivity} className="px-3 py-1 text-[8px] font-black uppercase tracking-widest border border-white/10 text-white/40 hover:text-white">↻ Actualizar</button>
+              </div>
+              {activity.length === 0 && <p className="text-center py-16 text-neutral-700 italic">Sin actividad registrada</p>}
+              <div className="space-y-1">
+                {activity.map((a: any, idx: number) => (
+                  <div key={`${a.id}-${idx}`} className="border border-white/[0.04] bg-white/[0.01] px-4 py-3 flex items-center gap-3">
+                    <span className={`text-[8px] font-black uppercase px-2 py-0.5 border rounded-sm ${
+                      a.action.startsWith('login') || a.action === 'logout'
+                        ? 'border-blue-500/30 text-blue-400 bg-blue-500/5'
+                      : a.action === 'checkout'
+                        ? 'border-emerald-500/30 text-emerald-400 bg-emerald-500/5'
+                      : a.action.includes('cancel') || a.action.includes('failed')
+                        ? 'border-red-500/30 text-red-400 bg-red-500/5'
+                      : 'border-white/10 text-white/50'
+                    }`}>{a.action}</span>
+                    <div className="flex-1 min-w-0">
+                      {a.detail && <p className="text-[11px] text-white truncate">{a.detail}</p>}
+                      <p className="text-[9px] text-neutral-600">
+                        {a.user || 'Sistema'}
+                        {a.role && <span className="text-neutral-700"> · {a.role}</span>}
+                      </p>
                     </div>
-                    <span className="font-serif italic text-xl text-white">${(total as number).toLocaleString('es-CL')}</span>
+                    <p className="text-[9px] text-neutral-600 font-mono shrink-0">
+                      {new Date(a.ts).toLocaleString('es-CL', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' })}
+                    </p>
                   </div>
                 ))}
-                {Object.keys(staffPerformance).length === 0 && <p className="text-neutral-700 text-center italic text-sm py-8">Esperando datos...</p>}
               </div>
             </motion.div>
           )}
@@ -754,26 +990,7 @@ function CajaContent() {
           MODALES (bottom-sheet en móvil, centrado en desktop)
       ═══════════════════════════════════════════════════════════════════ */}
 
-      {/* Scanner */}
-      <AnimatePresence>
-        {showScanner && (
-          <motion.div initial={{ opacity:0 }} animate={{ opacity:1 }} exit={{ opacity:0 }} className="fixed inset-0 z-[200] bg-black/98 flex items-end md:items-center justify-center p-0 md:p-6">
-            <div className="bg-[#0A0A0A] border border-white/10 p-8 w-full md:max-w-lg relative text-center rounded-t-2xl md:rounded-none">
-              <button onClick={() => setShowScanner(false)} className="absolute top-5 right-5 text-neutral-500"><X size={20}/></button>
-              <QrCode size={36} className="mx-auto mb-4 text-emerald-500"/>
-              <h2 className="text-2xl md:text-3xl font-serif italic mb-2">Validación Cocina.</h2>
-              <p className="text-[9px] tracking-[0.4em] text-neutral-500 uppercase mb-6">Escanea el QR de la comanda</p>
-              {scanMsg ? (
-                <div className={`py-8 text-center text-xl font-black ${scanMsg.startsWith('✓') ? 'text-emerald-400' : 'text-red-400'}`}>
-                  {scanMsg}
-                </div>
-              ) : (
-                <div id="reader" className="w-full overflow-hidden rounded-sm" style={{ minHeight: 260 }}/>
-              )}
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+      {/* Scanner QR ahora vive en /cocina — la caja no escanea. */}
 
       {/* Detalle mesa */}
       <AnimatePresence>
@@ -784,9 +1001,16 @@ function CajaContent() {
             >
               <div className="p-6 md:p-10 border-b border-white/5">
                 <button onClick={() => setSelectedMapTable(null)} className="absolute top-5 right-5 text-neutral-600"><X size={20}/></button>
-                <p className="text-[9px] tracking-[0.5em] text-neutral-500 uppercase font-bold mb-1">Detalle</p>
-                <h2 className="font-serif text-4xl md:text-5xl italic">Mesa {selectedMapTable}.</h2>
+                <p className="text-[9px] tracking-[0.5em] text-neutral-500 uppercase font-bold mb-1">
+                  {mapTableData.tipoPedido === 'llevar' ? '🥡 Para Llevar' : mapTableData.tipoPedido === 'delivery' ? '🛵 Delivery' : 'Detalle'}
+                </p>
+                <h2 className="font-serif text-4xl md:text-5xl italic">
+                  {mapTableData.tipoPedido && mapTableData.tipoPedido !== 'salon' ? (mapTableData.clienteNombre || `#${selectedMapTable}`) : `Mesa ${selectedMapTable}`}.
+                </h2>
                 <p className="text-[10px] text-neutral-500 uppercase tracking-widest mt-1 font-bold">{mapTableData.waiter}</p>
+                {mapTableData.notasCliente && (
+                  <p className="text-[10px] text-yellow-300 bg-yellow-500/10 border border-yellow-500/30 px-2 py-1 mt-2 uppercase font-bold">⚠ {mapTableData.notasCliente}</p>
+                )}
               </div>
               <div className="p-6 md:p-10 max-h-48 md:max-h-64 overflow-y-auto space-y-3">
                 {mapTableItems.length === 0 && <p className="text-neutral-600 italic text-sm text-center py-4">Sin items.</p>}
@@ -870,28 +1094,53 @@ function CajaContent() {
 
               {manualStep === 2 && (
                 <div className="flex flex-col md:flex-row flex-1 overflow-hidden">
-                  {/* Category tabs — mobile horizontal, desktop vertical sidebar */}
-                  <div className="md:w-16 border-b md:border-b-0 md:border-r border-white/5 flex md:flex-col flex-row overflow-x-auto md:overflow-visible py-3 md:py-8 px-3 md:px-0 items-center gap-4 md:gap-12 bg-black shrink-0">
-                    {Object.keys(MENU_DATA).map(cat => (
-                      <button key={cat} onClick={() => setManualCategory(cat)}
-                        className={`shrink-0 transition-all font-black uppercase ${manualCategory===cat ? 'text-white' : 'text-white/20'}`}
-                        style={{ fontSize:'9px', letterSpacing:'0.3em' }}
-                      >{cat.split(' ')[0]}</button>
-                    ))}
-                  </div>
-                  {/* Items */}
-                  <div className="flex-1 overflow-y-auto p-4 md:p-8 space-y-2">
-                    {MENU_DATA[manualCategory]?.map(item => (
-                      <button key={item.id} onClick={() => openModifier(item)}
-                        className="w-full flex justify-between items-center p-4 md:p-6 border border-white/5 active:bg-white/[0.04] hover:border-white/20 text-left transition-all"
-                      >
-                        <div>
-                          <p className="text-[9px] text-neutral-500 uppercase font-bold mb-0.5">{item.sub}</p>
-                          <p className="text-sm font-light">{item.name}</p>
-                        </div>
-                        <span className="font-serif italic text-neutral-400 text-base ml-3 shrink-0">${item.price.toLocaleString('es-CL')}</span>
+                  {/* Sidebar: categorías */}
+                  <div className="md:w-44 border-b md:border-b-0 md:border-r border-white/5 flex md:flex-col flex-row overflow-x-auto md:overflow-y-auto py-2 md:py-4 px-2 md:px-2 items-center md:items-stretch gap-1 bg-black shrink-0 md:max-h-none max-h-14">
+                    <button onClick={() => { setManualCategory('★ Favoritos'); setManualSearch(''); }}
+                      className={`shrink-0 px-3 py-2 text-[9px] tracking-[0.2em] font-black uppercase transition-all whitespace-nowrap ${manualCategory==='★ Favoritos' ? 'bg-emerald-500/10 text-emerald-400' : 'text-white/30'}`}>
+                      ★ Favoritos
+                    </button>
+                    {MENU_CATS.map(cat => (
+                      <button key={cat} onClick={() => { setManualCategory(cat); setManualSearch(''); }}
+                        className={`shrink-0 px-3 py-2 text-[9px] tracking-[0.15em] font-black uppercase transition-all whitespace-nowrap text-left ${manualCategory===cat ? 'bg-white/5 text-white' : 'text-white/30'}`}>
+                        {cat}
                       </button>
                     ))}
+                  </div>
+                  {/* Buscador + Items */}
+                  <div className="flex-1 flex flex-col overflow-hidden">
+                    <div className="border-b border-white/5 px-3 py-2 flex items-center gap-2 shrink-0">
+                      <input
+                        type="text" value={manualSearch}
+                        onChange={e => setManualSearch(e.target.value)}
+                        placeholder="Buscar producto, código..."
+                        className="flex-1 bg-transparent outline-none text-[12px] text-white placeholder-white/20"
+                      />
+                      {manualSearch && (
+                        <button onClick={() => setManualSearch('')} className="text-white/30"><X size={14}/></button>
+                      )}
+                    </div>
+                    <div className="flex-1 overflow-y-auto p-3 md:p-4 space-y-1">
+                      {(() => {
+                        const list = manualSearch.trim()
+                          ? searchMenu(manualSearch, 40)
+                          : manualCategory === '★ Favoritos'
+                            ? getFavoritos()
+                            : (menuWithRecipes[manualCategory] || []);
+                        if (list.length === 0) return <p className="text-center py-12 text-neutral-700 italic">{manualSearch ? `Sin resultados para "${manualSearch}"` : 'Sin productos'}</p>;
+                        return list.map(item => (
+                          <button key={item.id} onClick={() => openModifier(item)}
+                            className="w-full flex justify-between items-center p-3 border border-white/5 active:bg-white/[0.04] hover:border-white/20 text-left transition-all"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <p className="text-[9px] text-neutral-500 uppercase font-bold mb-0.5 truncate">{item.sub || item.cat}</p>
+                              <p className="text-sm font-light truncate">{item.name}</p>
+                            </div>
+                            <span className="font-serif italic text-neutral-300 text-base ml-3 shrink-0">${item.price.toLocaleString('es-CL')}</span>
+                          </button>
+                        ));
+                      })()}
+                    </div>
                   </div>
                   {/* Order summary */}
                   <div className="md:w-64 border-t md:border-t-0 md:border-l border-white/5 flex flex-col p-4 md:p-8 bg-black shrink-0 max-h-48 md:max-h-none">
@@ -941,7 +1190,7 @@ function CajaContent() {
 
               {/* Quick mods */}
               <div className="flex flex-wrap gap-2 mb-5">
-                {MODS.map(m => (
+                {currentMods.map(m => (
                   <button key={m} onClick={() => setModSel(s => s.includes(m) ? s.filter(x=>x!==m) : [...s,m])}
                     className={`px-3 py-2 text-[9px] font-black uppercase border transition-all active:scale-95 ${
                       modSel.includes(m) ? 'bg-white text-black border-white' : 'border-white/10 text-white/40 hover:border-white/30'
@@ -1054,68 +1303,251 @@ function CajaContent() {
                 <div className="flex justify-between text-[11px] text-neutral-500 uppercase font-bold">
                   <span>Subtotal</span><span className="font-serif italic text-white text-lg">${checkoutData.subtotal.toLocaleString('es-CL')}</span>
                 </div>
-                {checkoutData.tip > 0 && (
+                {checkoutTotals && checkoutTotals.descMonto > 0 && (
+                  <div className="flex justify-between text-[11px] text-red-400 uppercase font-bold">
+                    <span>Descuento {discReason ? `(${discReason})` : ''}</span>
+                    <span className="font-serif italic text-lg">−${checkoutTotals.descMonto.toLocaleString('es-CL')}</span>
+                  </div>
+                )}
+                {checkoutTotals && checkoutTotals.tip > 0 && (
                   <div className="flex justify-between text-[11px] text-neutral-500 uppercase font-bold">
-                    <span>Propina ({tipPct}%)</span><span className="font-serif italic text-white text-lg">+${checkoutData.tip.toLocaleString('es-CL')}</span>
+                    <span>Propina ({tipPct}%)</span><span className="font-serif italic text-white text-lg">+${checkoutTotals.tip.toLocaleString('es-CL')}</span>
                   </div>
                 )}
                 <div className="flex justify-between pt-3 border-t border-white/10">
                   <span className="text-sm uppercase font-black text-white">Total</span>
-                  <span className="font-serif italic text-3xl text-white">${checkoutData.total.toLocaleString('es-CL')}</span>
+                  <span className="font-serif italic text-3xl text-white">${(checkoutTotals?.total ?? checkoutData.total).toLocaleString('es-CL')}</span>
                 </div>
               </div>
 
-              {/* Toggle split */}
-              <div className="flex items-center justify-between mb-5 p-3 border border-white/5 bg-white/[0.02]">
-                <span className="text-[10px] uppercase font-black tracking-widest text-white/60">Dividir cuenta</span>
-                <button onClick={() => {
-                  const next = !splitMode;
-                  setSplitMode(next);
-                  if (next) initSplit(splitN, checkoutData.total);
-                }} className={`w-12 h-6 rounded-full transition-all relative ${splitMode ? 'bg-white' : 'bg-white/10'}`}>
-                  <span className={`absolute top-1 w-4 h-4 rounded-full transition-all ${splitMode ? 'bg-black left-7' : 'bg-white/40 left-1'}`}/>
-                </button>
+              {/* Descuento */}
+              <details className="mb-4 border border-white/5 p-3" open={(checkoutTotals?.descMonto ?? 0) > 0 || !!discReason}>
+                <summary className="text-[10px] uppercase font-black tracking-widest text-neutral-400 cursor-pointer flex items-center justify-between">
+                  <span>🎁 Aplicar descuento</span>
+                  {checkoutTotals && checkoutTotals.descMonto > 0 && <span className="text-red-400">−${checkoutTotals.descMonto.toLocaleString('es-CL')}</span>}
+                </summary>
+                <div className="grid grid-cols-2 gap-3 mt-3">
+                  <div>
+                    <label className="text-[8px] uppercase font-black text-neutral-500 tracking-widest block mb-1">Por porcentaje</label>
+                    <div className="flex items-center gap-1">
+                      <input type="number" placeholder="0" value={discPct} onChange={e => setDiscPct(e.target.value)}
+                        className="flex-1 bg-transparent border-b border-white/10 py-2 outline-none text-center font-mono text-white"/>
+                      <span className="text-white/40 text-sm">%</span>
+                    </div>
+                  </div>
+                  <div>
+                    <label className="text-[8px] uppercase font-black text-neutral-500 tracking-widest block mb-1">Por monto fijo</label>
+                    <div className="flex items-center gap-1">
+                      <span className="text-white/40 text-sm">$</span>
+                      <input type="number" placeholder="0" value={discAmt} onChange={e => setDiscAmt(e.target.value)}
+                        className="flex-1 bg-transparent border-b border-white/10 py-2 outline-none text-center font-mono text-white"/>
+                    </div>
+                  </div>
+                </div>
+                <div className="flex flex-wrap gap-1 mt-3">
+                  {['Cortesía','Cliente VIP','2x1','Empleado','Cumpleaños','Promo'].map(r => (
+                    <button key={r} onClick={() => setDiscReason(r)}
+                      className={`px-2 py-1 text-[8px] font-black uppercase border transition-all ${discReason === r ? 'bg-white text-black border-white' : 'border-white/10 text-white/40'}`}>{r}</button>
+                  ))}
+                  <input type="text" placeholder="Otro motivo" value={discReason} onChange={e => setDiscReason(e.target.value)}
+                    className="flex-1 min-w-[100px] bg-transparent border-b border-white/10 px-2 py-1 outline-none text-[10px] text-white placeholder-white/30"/>
+                </div>
+              </details>
+
+              {/* Selector modo de cobro */}
+              <div className="grid grid-cols-3 gap-1 mb-5 p-1 bg-white/[0.03] border border-white/5">
+                {([
+                  { id: 'none',   label: '👤 Único'   },
+                  { id: 'even',   label: '➗ Partes iguales' },
+                  { id: 'byItem', label: '📋 Por item' },
+                ] as { id: SplitMode; label: string }[]).map(m => (
+                  <button key={m.id}
+                    onClick={() => {
+                      setSplitMode(m.id);
+                      if (m.id === 'even') initSplit(splitN, checkoutData.total);
+                      if (m.id === 'byItem') setPaidItemIds(new Set());
+                    }}
+                    className={`py-2 text-[9px] font-black uppercase tracking-widest transition-all ${splitMode === m.id ? 'bg-white text-black' : 'text-white/40 hover:text-white'}`}>
+                    {m.label}
+                  </button>
+                ))}
               </div>
 
-              {!splitMode ? (
+              {/* Propina personalizada — siempre visible */}
+              <div className="mb-4 flex items-center justify-between text-[10px]">
+                <span className="text-neutral-500 uppercase font-bold">Propina personalizada</span>
+                <div className="flex items-center gap-2">
+                  <input type="number" inputMode="numeric" placeholder="0" value={tipCustom}
+                    onChange={e => { setTipCustom(e.target.value); const v = parseInt(e.target.value)||0; setTipPct(v); }}
+                    className="w-16 bg-transparent border-b border-white/10 py-1 outline-none text-center text-white font-mono"/>
+                  <span className="text-white/40">%</span>
+                </div>
+              </div>
+
+              {splitMode === 'none' ? (
                 <>
                   {/* Método de pago — pago único */}
                   <p className="text-[9px] tracking-widest text-neutral-500 uppercase font-bold mb-3">Método de pago</p>
-                  <div className="grid grid-cols-3 gap-2 mb-5">
-                    {(['efectivo','tarjeta','transferencia'] as const).map(m => (
+                  <div className="grid grid-cols-2 gap-2 mb-3">
+                    {(['efectivo','tarjeta','transferencia','fiado'] as const).map(m => (
                       <button key={m} onClick={() => setPayMethod(m)}
-                        className={`py-4 border text-[9px] font-black uppercase tracking-wider transition-all active:scale-95 ${
+                        className={`py-3 border text-[9px] font-black uppercase tracking-wider transition-all active:scale-95 ${
                           payMethod===m ? 'bg-white text-black border-white' : 'border-white/10 text-white/40 hover:border-white/30'
                         }`}
                       >
-                        {m==='efectivo' ? '💵 Efectivo' : m==='tarjeta' ? '💳 Tarjeta' : '📲 Transfer'}
+                        {m==='efectivo' ? '💵 Efectivo' : m==='tarjeta' ? '💳 Tarjeta' : m==='transferencia' ? '📲 Transfer' : '📒 Fiado'}
                       </button>
                     ))}
                   </div>
+                  {/* Fiado: seleccionar cliente */}
+                  {payMethod === 'fiado' && (
+                    <div className="mb-4 p-3 border border-amber-500/30 bg-amber-500/5">
+                      <p className="text-[9px] uppercase font-black tracking-widest text-amber-400 mb-2">Cliente a fiar</p>
+                      {fiadoCliente ? (
+                        <div className="flex items-center justify-between">
+                          <div>
+                            <p className="text-[11px] font-bold text-white">{fiadoCliente.nombre}</p>
+                            <p className="text-[9px] text-amber-400">Deuda actual: ${(fiadoCliente.deuda || 0).toLocaleString('es-CL')}</p>
+                          </div>
+                          <button onClick={() => setFiadoCliente(null)} className="text-white/40 hover:text-white"><X size={14}/></button>
+                        </div>
+                      ) : (
+                        <>
+                          <input type="text" value={fiadoSearch} onChange={e => setFiadoSearch(e.target.value)}
+                            placeholder="Buscar o crear cliente..."
+                            className="w-full bg-transparent border-b border-white/10 py-2 outline-none text-[11px] text-white"/>
+                          <div className="space-y-1 max-h-32 overflow-y-auto mt-2">
+                            {clientes.filter(c => c.nombre.toLowerCase().includes(fiadoSearch.toLowerCase())).slice(0, 5).map((c: any) => (
+                              <button key={c.id} onClick={() => setFiadoCliente(c)}
+                                className="w-full text-left p-2 border border-white/5 hover:border-white/20 text-[10px]">
+                                {c.nombre} {c.deuda > 0 && <span className="text-amber-400">· debe ${c.deuda.toLocaleString('es-CL')}</span>}
+                              </button>
+                            ))}
+                            {fiadoSearch && !clientes.find(c => c.nombre.toLowerCase() === fiadoSearch.toLowerCase()) && (
+                              <button onClick={async () => {
+                                const res = await fetch('/api/clientes', {
+                                  method: 'POST', headers: { 'Content-Type': 'application/json' },
+                                  body: JSON.stringify({ nombre: fiadoSearch })
+                                });
+                                const d = await res.json();
+                                if (d.ok) { setFiadoCliente(d.cliente); setClientes(cs => [...cs, d.cliente]); }
+                              }}
+                                className="w-full p-2 text-[10px] border border-dashed border-amber-500/40 text-amber-400">
+                                + Crear cliente "{fiadoSearch}"
+                              </button>
+                            )}
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  )}
                   {/* Vuelto */}
-                  {payMethod === 'efectivo' && (
+                  {payMethod === 'efectivo' && checkoutTotals && (
                     <div className="mb-5">
                       <input type="number" inputMode="numeric" value={cashReceived} onChange={e => setCashReceived(e.target.value)}
                         placeholder="Efectivo recibido $"
                         className="w-full bg-transparent border-b border-white/10 py-3 outline-none text-center font-serif text-3xl italic text-white focus:border-white transition-colors"
                       />
-                      {cashReceived && parseInt(cashReceived) >= checkoutData.total && (
+                      {cashReceived && parseInt(cashReceived) >= checkoutTotals.total && (
                         <p className="mt-2 text-emerald-400 font-black text-sm tracking-widest">
-                          Vuelto: ${(parseInt(cashReceived) - checkoutData.total).toLocaleString('es-CL')}
+                          Vuelto: ${(parseInt(cashReceived) - checkoutTotals.total).toLocaleString('es-CL')}
                         </p>
                       )}
-                      {cashReceived && parseInt(cashReceived) < checkoutData.total && (
+                      {cashReceived && parseInt(cashReceived) < checkoutTotals.total && (
                         <p className="mt-2 text-red-400 font-black text-sm tracking-widest">
-                          Faltan: ${(checkoutData.total - parseInt(cashReceived)).toLocaleString('es-CL')}
+                          Faltan: ${(checkoutTotals.total - parseInt(cashReceived)).toLocaleString('es-CL')}
                         </p>
                       )}
                     </div>
                   )}
                   <button onClick={confirmCheckout}
-                    disabled={payMethod==='efectivo' && !!cashReceived && parseInt(cashReceived) < checkoutData.total}
+                    disabled={(payMethod==='efectivo' && !!cashReceived && checkoutTotals && parseInt(cashReceived) < checkoutTotals.total) || (payMethod === 'fiado' && !fiadoCliente)}
                     className="w-full py-5 bg-white text-black text-[11px] font-black uppercase tracking-[0.5em] active:scale-95 transition-all disabled:opacity-30"
                   >
-                    Confirmar Cobro
+                    {payMethod === 'fiado' ? 'Cargar a Cuenta' : 'Confirmar Cobro'}
+                  </button>
+                </>
+              ) : splitMode === 'byItem' ? (
+                <>
+                  {/* Pago por item */}
+                  <p className="text-[9px] tracking-widest text-neutral-500 uppercase font-bold mb-3">Toca los items que se pagan ahora</p>
+                  <div className="space-y-1 mb-4 max-h-56 overflow-y-auto">
+                    {(syncedTables[checkoutData.tableId]?.items || []).map((it: any, idx: number) => {
+                      const isPaid = paidItemIds.has(it.tempId ?? idx);
+                      return (
+                        <button key={it.tempId ?? idx}
+                          onClick={() => setPaidItemIds(s => {
+                            const n = new Set(s); const k = it.tempId ?? idx;
+                            if (n.has(k)) n.delete(k); else n.add(k);
+                            return n;
+                          })}
+                          className={`w-full text-left p-3 border flex justify-between items-center transition-all ${isPaid ? 'border-emerald-500/40 bg-emerald-500/10' : 'border-white/10 hover:border-white/20'}`}>
+                          <div className="flex items-center gap-2">
+                            <div className={`w-4 h-4 rounded-sm border flex items-center justify-center ${isPaid ? 'bg-emerald-500 border-emerald-500 text-black' : 'border-white/20'}`}>
+                              {isPaid && <span className="text-[10px]">✓</span>}
+                            </div>
+                            <span className="text-[11px] text-white">{it.name}</span>
+                          </div>
+                          <span className="font-serif italic text-base">${(it.price||0).toLocaleString('es-CL')}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {(() => {
+                    const items = syncedTables[checkoutData.tableId]?.items || [];
+                    const selSub = items.reduce((s: number, it: any, idx: number) => paidItemIds.has(it.tempId ?? idx) ? s + (it.price||0) : s, 0);
+                    const selTip = Math.round(selSub * tipPct / 100);
+                    const selTotal = selSub + selTip;
+                    return (
+                      <div className="p-3 border border-white/10 bg-white/[0.02] mb-4 text-[11px] space-y-1">
+                        <div className="flex justify-between"><span className="text-neutral-500 uppercase font-bold">A cobrar</span><span className="font-serif italic text-2xl text-white">${selTotal.toLocaleString('es-CL')}</span></div>
+                        <div className="text-[9px] text-neutral-600">Subtotal ${selSub.toLocaleString('es-CL')} + propina ${selTip.toLocaleString('es-CL')}</div>
+                      </div>
+                    );
+                  })()}
+                  <div className="grid grid-cols-3 gap-2 mb-4">
+                    {(['efectivo','tarjeta','transferencia'] as const).map(m => (
+                      <button key={m} onClick={() => setPayMethod(m)}
+                        className={`py-3 border text-[9px] font-black uppercase tracking-wider transition-all ${payMethod===m ? 'bg-white text-black border-white' : 'border-white/10 text-white/40'}`}>
+                        {m==='efectivo' ? '💵' : m==='tarjeta' ? '💳' : '📲'} {m}
+                      </button>
+                    ))}
+                  </div>
+                  <button onClick={() => {
+                    // Cobrar SOLO los items seleccionados — modifica la mesa en lugar de cerrarla
+                    const items = syncedTables[checkoutData.tableId]?.items || [];
+                    const paid = items.filter((it: any, idx: number) => paidItemIds.has(it.tempId ?? idx));
+                    const rest = items.filter((it: any, idx: number) => !paidItemIds.has(it.tempId ?? idx));
+                    if (paid.length === 0) return;
+                    const sub = paid.reduce((s: number, i: any) => s + (i.price||0), 0);
+                    const tip = Math.round(sub * tipPct / 100);
+                    const total = sub + tip;
+                    const t = syncedTables[checkoutData.tableId];
+                    // history
+                    fetch('/api/history', {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({
+                        mesa: checkoutData.tableId, waiter: t?.waiter || 'Admin',
+                        orderId: t?.orderId, items: paid,
+                        subtotal: sub, tip, total,
+                        metodoPago: payMethod, propinaPct: tipPct,
+                        hora: new Date().toLocaleTimeString('es-CL', { hour:'2-digit', minute:'2-digit' }),
+                      }),
+                    });
+                    // Si quedan items, actualizar mesa; si no, liberar
+                    if (rest.length === 0) {
+                      const n = { ...syncedTables }; delete n[checkoutData.tableId];
+                      setTables(n);
+                    } else {
+                      setTables({ ...syncedTables, [checkoutData.tableId]: { ...t, items: rest } });
+                    }
+                    setCheckoutData(null);
+                    setSelectedMapTable(null);
+                  }}
+                  disabled={paidItemIds.size === 0}
+                  className="w-full py-5 bg-emerald-500 text-black text-[11px] font-black uppercase tracking-[0.4em] active:scale-95 transition-all disabled:opacity-30">
+                    Cobrar selección
                   </button>
                 </>
               ) : (
@@ -1176,31 +1608,58 @@ function CajaContent() {
         )}
       </AnimatePresence>
 
-      {/* Cerrar Caja */}
+      {/* Cierre de Caja Z */}
       <AnimatePresence>
         {showCerrarCaja && (
-          <motion.div initial={{ opacity:0 }} animate={{ opacity:1 }} exit={{ opacity:0 }} className="fixed inset-0 z-[100] flex items-end md:items-center justify-center bg-black/95 backdrop-blur-xl">
-            <motion.div initial={{ y:'100%' }} animate={{ y:0 }} exit={{ y:'100%' }} transition={{ type:'spring', damping:30 }}
-              className="bg-[#0A0A0A] border border-white/10 p-8 md:p-16 w-full md:max-w-md text-center relative rounded-t-2xl md:rounded-none"
-            >
-              <button onClick={() => setShowCerrarCaja(false)} className="absolute top-5 right-5 text-neutral-500"><X size={22}/></button>
-              <h2 className="font-serif text-3xl md:text-5xl mb-4 md:mb-6 italic">Cerrar Caja.</h2>
-              <p className="text-[10px] text-neutral-500 uppercase tracking-widest leading-relaxed mb-8 md:mb-12 font-bold">
-                ¿Confirmas el cierre?<br/>
-                <span className="text-white text-lg font-serif italic">${totalVentasTurno.toLocaleString('es-CL')}</span> en ventas totales.
-              </p>
+          <CierreZModal onClose={() => setShowCerrarCaja(false)} mesasActivas={mesasActivas}/>
+        )}
+      </AnimatePresence>
+
+      {/* Modal anular venta */}
+      <AnimatePresence>
+        {cancelTarget && (
+          <motion.div initial={{ opacity:0 }} animate={{ opacity:1 }} exit={{ opacity:0 }} className="fixed inset-0 z-[400] flex items-center justify-center bg-black/95 backdrop-blur-xl p-6">
+            <motion.div initial={{ y:30, opacity:0 }} animate={{ y:0, opacity:1 }} exit={{ y:30, opacity:0 }}
+              className="bg-[#0A0A0A] border border-red-500/30 w-full max-w-md p-8 relative">
+              <button onClick={() => setCancelTarget(null)} className="absolute top-5 right-5 text-neutral-500"><X size={20}/></button>
+              <Ban size={24} className="text-red-400 mb-3"/>
+              <p className="text-[9px] tracking-[0.5em] text-red-400 uppercase font-bold mb-0.5">Anular venta</p>
+              <h2 className="font-serif italic text-2xl mb-3">¿Anular ticket?</h2>
+              <div className="border border-white/10 bg-white/[0.02] p-3 mb-4 text-[11px]">
+                <p>Mesa <span className="font-bold">{cancelTarget.mesa}</span> · {cancelTarget.fecha} {cancelTarget.hora}</p>
+                <p className="text-neutral-500">{cancelTarget.orderId} · {cancelTarget.waiter}</p>
+                <p className="font-serif italic text-2xl text-white mt-1">${(cancelTarget.total || 0).toLocaleString('es-CL')}</p>
+              </div>
+              <p className="text-[10px] text-neutral-500 mb-2">El stock de ingredientes se devolverá automáticamente al inventario.</p>
+              <p className="text-[10px] uppercase tracking-widest font-black text-neutral-400 mb-2">Motivo (obligatorio)</p>
+              <div className="flex flex-wrap gap-1 mb-3">
+                {['Error de cobro', 'Cliente arrepentido', 'Plato mal preparado', 'Duplicado', 'Otro'].map(m => (
+                  <button key={m} onClick={() => setCancelMotivo(m)}
+                    className={`px-2 py-1 text-[8px] font-black uppercase border ${cancelMotivo === m ? 'bg-white text-black border-white' : 'border-white/10 text-white/40'}`}>{m}</button>
+                ))}
+              </div>
+              <input type="text" value={cancelMotivo} onChange={e => setCancelMotivo(e.target.value)}
+                placeholder="Detalle del motivo..."
+                className="w-full bg-transparent border-b border-white/10 py-2 outline-none text-[11px] text-white mb-5"/>
               <div className="flex gap-3">
-                <button onClick={() => setShowCerrarCaja(false)} className="flex-1 py-4 border border-white/10 text-[10px] font-black uppercase tracking-widest hover:bg-white/5">Cancelar</button>
+                <button onClick={() => setCancelTarget(null)} className="flex-1 py-3 border border-white/10 text-[10px] font-black uppercase tracking-widest hover:bg-white/5">Cancelar</button>
                 <button onClick={async () => {
-                  await fetch('/api/history', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ total: totalVentasTurno, mesas: mesasActivas, comandas: comandaList }),
+                  if (!cancelMotivo.trim()) { alert('Indica un motivo'); return; }
+                  const res = await fetch('/api/history/cancel', {
+                    method: 'POST', headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ ticketId: cancelTarget.id, motivo: cancelMotivo.trim() }),
                   });
-                  await setTables({});
-                  setShowCerrarCaja(false);
-                }} className="flex-1 py-4 bg-white text-black text-[10px] font-black uppercase tracking-widest active:scale-95">
-                  Confirmar
+                  const d = await res.json();
+                  if (d.ok) {
+                    setCancelTarget(null); setCancelMotivo('');
+                    await fetchHistorial();
+                    await fetchInventory();
+                  } else {
+                    alert(d.error || 'Error');
+                  }
+                }} disabled={!cancelMotivo.trim()}
+                  className="flex-1 py-3 bg-red-500 text-white text-[10px] font-black uppercase tracking-widest active:scale-95 disabled:opacity-30">
+                  Anular Venta
                 </button>
               </div>
             </motion.div>
@@ -1210,6 +1669,56 @@ function CajaContent() {
 
       <div className="fixed inset-0 pointer-events-none opacity-[0.03] z-[-1] bg-[url('https://grainy-gradients.vercel.app/noise.svg')]"/>
       <style jsx global>{`* { -webkit-tap-highlight-color: transparent; } @media print { .no-print { display: none !important; } .print-ticket { display: block !important; } } .print-ticket { display: none; }`}</style>
+
+      {/* Recibo cliente al cobrar */}
+      {printReceipt && (
+        <div className="print-ticket fixed inset-0 z-[9999] bg-white text-black flex items-center justify-center">
+          <div className="w-[80mm] font-mono text-[11px] p-3">
+            <div className="text-center border-b-2 border-dashed border-black pb-3 mb-3">
+              <p className="font-black text-xl uppercase tracking-tight">FESTIVAL</p>
+              <p className="text-[9px]">BOLETA INTERNA · MMXXVI</p>
+              <p className="text-[9px]" suppressHydrationWarning>{printReceipt.fecha} · {printReceipt.hora}</p>
+            </div>
+            <div className="mb-3 space-y-0.5 text-[10px]">
+              <div className="flex justify-between"><span>MESA:</span><span className="font-bold">{printReceipt.mesa}</span></div>
+              <div className="flex justify-between"><span>GARZÓN:</span><span className="font-bold">{printReceipt.waiter}</span></div>
+              <div className="flex justify-between"><span>ID:</span><span className="font-bold">{printReceipt.orderId}</span></div>
+              {printReceipt.cliente && <div className="flex justify-between"><span>CLIENTE:</span><span className="font-bold">{printReceipt.cliente}</span></div>}
+            </div>
+            <div className="border-t border-b border-dashed border-black py-2 mb-2">
+              {printReceipt.items.map((it: any, i: number) => (
+                <div key={i} className="flex justify-between text-[11px] mb-0.5">
+                  <span>1× {it.name}</span>
+                  <span>${it.price.toLocaleString('es-CL')}</span>
+                </div>
+              ))}
+            </div>
+            <div className="space-y-0.5 text-[11px]">
+              <div className="flex justify-between"><span>Subtotal</span><span>${printReceipt.subtotal.toLocaleString('es-CL')}</span></div>
+              {printReceipt.descMonto > 0 && (
+                <div className="flex justify-between"><span>Descuento{printReceipt.descReason ? ` (${printReceipt.descReason})` : ''}</span><span>−${printReceipt.descMonto.toLocaleString('es-CL')}</span></div>
+              )}
+              {printReceipt.tip > 0 && (
+                <div className="flex justify-between"><span>Propina ({printReceipt.tipPct}%)</span><span>${printReceipt.tip.toLocaleString('es-CL')}</span></div>
+              )}
+            </div>
+            <div className="flex justify-between font-black text-[14px] border-t-2 border-black mt-2 pt-2">
+              <span>TOTAL</span><span>${printReceipt.total.toLocaleString('es-CL')}</span>
+            </div>
+            <div className="mt-2 text-[10px] space-y-0.5">
+              <div className="flex justify-between"><span>Pago</span><span className="font-bold uppercase">{printReceipt.payMethod}</span></div>
+              {printReceipt.payMethod === 'efectivo' && printReceipt.cashReceived > 0 && (
+                <>
+                  <div className="flex justify-between"><span>Recibido</span><span>${printReceipt.cashReceived.toLocaleString('es-CL')}</span></div>
+                  <div className="flex justify-between font-bold"><span>Vuelto</span><span>${printReceipt.vuelto.toLocaleString('es-CL')}</span></div>
+                </>
+              )}
+            </div>
+            <p className="text-center text-[9px] mt-4 opacity-70">¡Gracias por tu visita!</p>
+            <p className="text-center text-[8px] mt-1 opacity-50">FUENTE DE SODA FESTIVAL</p>
+          </div>
+        </div>
+      )}
 
       {/* Ticket impresión pedido manual */}
       {printOrder && (
@@ -1245,6 +1754,195 @@ function CajaContent() {
         </div>
       )}
     </div>
+  );
+}
+
+// ─── MODAL CIERRE Z ─────────────────────────────────────────────────────────
+function CierreZModal({ onClose, mesasActivas }: { onClose: () => void; mesasActivas: number }) {
+  const [expected, setExpected] = useState<any | null>(null);
+  const [arqueo, setArqueo] = useState({ b20: '', b10: '', b5: '', b2: '', b1: '', m500: '', m100: '', m50: '' });
+  const [obs, setObs] = useState('');
+  const [step, setStep] = useState<'load' | 'arqueo' | 'result' | 'confirm'>('load');
+  const [result, setResult] = useState<any | null>(null);
+
+  useEffect(() => {
+    fetch('/api/cierre', { cache: 'no-store' }).then(r => r.json()).then(d => { setExpected(d); setStep('arqueo'); });
+  }, []);
+
+  const denoms = [
+    { key: 'b20', label: '$20.000', val: 20000 }, { key: 'b10', label: '$10.000', val: 10000 },
+    { key: 'b5',  label: '$5.000',  val: 5000 },  { key: 'b2',  label: '$2.000',  val: 2000 },
+    { key: 'b1',  label: '$1.000',  val: 1000 },  { key: 'm500',label: '$500',    val: 500 },
+    { key: 'm100',label: '$100',    val: 100 },   { key: 'm50', label: '$50',     val: 50 },
+  ];
+  const totalArqueo = denoms.reduce((s, d) => s + (parseInt((arqueo as any)[d.key]) || 0) * d.val, 0);
+
+  const cerrar = async () => {
+    const res = await fetch('/api/cierre', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ arqueo, observaciones: obs }),
+    });
+    const data = await res.json();
+    if (data.ok) {
+      setResult(data.cierre);
+      setStep('result');
+      setTimeout(() => { try { window.print(); } catch { /**/ } }, 400);
+    } else {
+      alert(data.error || 'Error');
+    }
+  };
+
+  if (!expected || step === 'load') return (
+    <motion.div initial={{ opacity:0 }} animate={{ opacity:1 }} className="fixed inset-0 z-[200] flex items-center justify-center bg-black/95 backdrop-blur-xl">
+      <p className="text-white/40 animate-pulse">Calculando cierre…</p>
+    </motion.div>
+  );
+
+  const diferencia = totalArqueo - expected.efectivoEsperado;
+  const status = Math.abs(diferencia) < 100 ? 'cuadrado' : diferencia > 0 ? 'sobrante' : 'faltante';
+  const colorStatus = status === 'cuadrado' ? 'text-emerald-400' : status === 'sobrante' ? 'text-blue-400' : 'text-red-400';
+
+  return (
+    <motion.div initial={{ opacity:0 }} animate={{ opacity:1 }} exit={{ opacity:0 }} className="fixed inset-0 z-[200] flex items-center justify-center bg-black/95 backdrop-blur-xl p-3 print:hidden">
+      <motion.div initial={{ y:30, opacity:0 }} animate={{ y:0, opacity:1 }} exit={{ y:30, opacity:0 }} transition={{ type:'spring', damping:28 }}
+        className="bg-[#0A0A0A] border border-white/10 w-full md:max-w-2xl relative overflow-hidden" style={{ maxHeight: '92vh', display: 'flex', flexDirection: 'column' }}>
+        <div className="p-6 md:p-8 border-b border-white/5 flex items-center justify-between">
+          <div>
+            <p className="text-[9px] tracking-[0.5em] text-neutral-500 uppercase font-bold mb-0.5">Cierre Z</p>
+            <h2 className="font-serif italic text-3xl md:text-4xl">Cerrar Caja.</h2>
+          </div>
+          <button onClick={onClose} className="text-neutral-500 hover:text-white"><X size={22}/></button>
+        </div>
+
+        <div className="p-6 md:p-8 overflow-y-auto flex-1">
+          {step === 'arqueo' && (
+            <>
+              {/* Esperado del turno */}
+              <div className="grid grid-cols-2 md:grid-cols-3 gap-px border border-white/5 bg-white/[0.02] p-px mb-5">
+                <div className="p-3 text-center bg-[#0a0a0a]">
+                  <p className="text-[8px] uppercase font-black text-neutral-500 tracking-widest">Tickets</p>
+                  <p className="font-serif italic text-2xl">{expected.tickets}</p>
+                </div>
+                <div className="p-3 text-center bg-[#0a0a0a]">
+                  <p className="text-[8px] uppercase font-black text-emerald-400 tracking-widest">Efectivo</p>
+                  <p className="font-serif italic text-2xl text-emerald-400">${expected.ventas.efectivo.toLocaleString('es-CL')}</p>
+                </div>
+                <div className="p-3 text-center bg-[#0a0a0a]">
+                  <p className="text-[8px] uppercase font-black text-blue-400 tracking-widest">Tarjeta</p>
+                  <p className="font-serif italic text-2xl text-blue-400">${expected.ventas.tarjeta.toLocaleString('es-CL')}</p>
+                </div>
+                <div className="p-3 text-center bg-[#0a0a0a]">
+                  <p className="text-[8px] uppercase font-black text-purple-400 tracking-widest">Transferencia</p>
+                  <p className="font-serif italic text-2xl text-purple-400">${expected.ventas.transferencia.toLocaleString('es-CL')}</p>
+                </div>
+                <div className="p-3 text-center bg-[#0a0a0a]">
+                  <p className="text-[8px] uppercase font-black text-neutral-500 tracking-widest">Propinas</p>
+                  <p className="font-serif italic text-2xl">${expected.ventas.propinas.toLocaleString('es-CL')}</p>
+                </div>
+                <div className="p-3 text-center bg-white text-black">
+                  <p className="text-[8px] uppercase font-black tracking-widest text-black/50">Total turno</p>
+                  <p className="font-serif italic text-2xl">${expected.ventas.total.toLocaleString('es-CL')}</p>
+                </div>
+              </div>
+
+              {expected.movimientos.ingresos > 0 || expected.movimientos.egresos > 0 ? (
+                <div className="text-[10px] text-neutral-500 mb-4">
+                  Ingresos manuales: +${expected.movimientos.ingresos.toLocaleString('es-CL')} ·
+                  Egresos: −${expected.movimientos.egresos.toLocaleString('es-CL')}
+                </div>
+              ) : null}
+
+              {mesasActivas > 0 && (
+                <p className="text-[10px] text-orange-400 mb-4 uppercase tracking-widest font-bold">
+                  ⚠ {mesasActivas} mesa{mesasActivas !== 1 ? 's' : ''} aún abierta{mesasActivas !== 1 ? 's' : ''}
+                </p>
+              )}
+
+              <p className="text-[10px] uppercase tracking-widest font-black text-white mb-3">Cuenta el efectivo en caja</p>
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-2 mb-4">
+                {denoms.map(d => (
+                  <div key={d.key} className="border border-white/10 p-2">
+                    <label className="text-[8px] uppercase font-black text-neutral-500 tracking-widest block mb-1">{d.label}</label>
+                    <input type="number" min="0" value={(arqueo as any)[d.key]}
+                      onChange={e => setArqueo(p => ({ ...p, [d.key]: e.target.value }))}
+                      placeholder="0"
+                      className="w-full bg-transparent border-b border-white/10 py-1 outline-none text-center font-serif text-xl italic text-white focus:border-white"/>
+                  </div>
+                ))}
+              </div>
+
+              <div className="grid grid-cols-3 gap-px border border-white/5 bg-white/[0.02] p-px mb-4">
+                <div className="p-3 text-center bg-[#0a0a0a]">
+                  <p className="text-[8px] uppercase font-black text-neutral-500 tracking-widest">Esperado</p>
+                  <p className="font-serif italic text-xl">${expected.efectivoEsperado.toLocaleString('es-CL')}</p>
+                </div>
+                <div className="p-3 text-center bg-[#0a0a0a]">
+                  <p className="text-[8px] uppercase font-black text-neutral-500 tracking-widest">Contado</p>
+                  <p className="font-serif italic text-xl">${totalArqueo.toLocaleString('es-CL')}</p>
+                </div>
+                <div className="p-3 text-center bg-[#0a0a0a]">
+                  <p className={`text-[8px] uppercase font-black tracking-widest ${colorStatus}`}>{status}</p>
+                  <p className={`font-serif italic text-xl ${colorStatus}`}>{diferencia >= 0 ? '+' : ''}${diferencia.toLocaleString('es-CL')}</p>
+                </div>
+              </div>
+
+              <input type="text" value={obs} onChange={e => setObs(e.target.value)}
+                placeholder="Observaciones (opcional)"
+                className="w-full bg-transparent border-b border-white/10 py-3 outline-none text-[11px] text-white mb-4"/>
+
+              <button onClick={cerrar}
+                className="w-full py-4 bg-white text-black text-[10px] font-black uppercase tracking-[0.5em] active:scale-95 transition-all">
+                Cerrar Caja y Generar Reporte Z
+              </button>
+            </>
+          )}
+
+          {step === 'result' && result && (
+            <>
+              <div className={`p-6 mb-4 border ${result.status === 'cuadrado' ? 'border-emerald-500/30 bg-emerald-500/5' : result.status === 'sobrante' ? 'border-blue-500/30 bg-blue-500/5' : 'border-red-500/30 bg-red-500/5'} text-center`}>
+                <p className={`text-[10px] uppercase tracking-[0.5em] font-black mb-2 ${result.status === 'cuadrado' ? 'text-emerald-400' : result.status === 'sobrante' ? 'text-blue-400' : 'text-red-400'}`}>
+                  {result.status === 'cuadrado' ? '✓ Caja cuadrada' : result.status === 'sobrante' ? '↑ Sobrante' : '↓ Faltante'}
+                </p>
+                <p className="font-serif italic text-4xl">{result.diferencia >= 0 ? '+' : ''}${result.diferencia.toLocaleString('es-CL')}</p>
+              </div>
+              <p className="text-[9px] text-neutral-500 uppercase text-center mb-4">Cierre guardado · imprimiendo reporte…</p>
+              <button onClick={onClose} className="w-full py-3 bg-white text-black text-[10px] font-black uppercase tracking-widest">Cerrar</button>
+            </>
+          )}
+        </div>
+      </motion.div>
+
+      {/* Versión imprimible del reporte Z */}
+      {step === 'result' && result && (
+        <div className="hidden print:block bg-white text-black p-4 w-[80mm] font-mono text-[10px]">
+          <div className="text-center border-b-2 border-dashed border-black pb-2 mb-3">
+            <p className="font-black text-lg uppercase">FESTIVAL</p>
+            <p className="text-[9px]">REPORTE Z · CIERRE DE CAJA</p>
+            <p className="text-[9px]" suppressHydrationWarning>{new Date().toLocaleString('es-CL')}</p>
+            <p className="text-[9px]">Por: {result.cerradoPor}</p>
+          </div>
+          <div className="mb-2 space-y-0.5">
+            <div className="flex justify-between"><span>Tickets:</span><span className="font-bold">{result.tickets}</span></div>
+            <div className="flex justify-between"><span>Total ventas:</span><span className="font-bold">${result.ventas.total.toLocaleString('es-CL')}</span></div>
+          </div>
+          <div className="border-t border-dashed border-black pt-2 mb-2 space-y-0.5">
+            <p className="font-bold mb-1">VENTAS POR MÉTODO:</p>
+            <div className="flex justify-between"><span>Efectivo:</span><span>${result.ventas.efectivo.toLocaleString('es-CL')}</span></div>
+            <div className="flex justify-between"><span>Tarjeta:</span><span>${result.ventas.tarjeta.toLocaleString('es-CL')}</span></div>
+            <div className="flex justify-between"><span>Transferencia:</span><span>${result.ventas.transferencia.toLocaleString('es-CL')}</span></div>
+            <div className="flex justify-between"><span>Propinas:</span><span>${result.ventas.propinas.toLocaleString('es-CL')}</span></div>
+          </div>
+          <div className="border-t border-dashed border-black pt-2 mb-2 space-y-0.5">
+            <p className="font-bold mb-1">ARQUEO EFECTIVO:</p>
+            <div className="flex justify-between"><span>Esperado:</span><span>${result.efectivoEsperado.toLocaleString('es-CL')}</span></div>
+            <div className="flex justify-between"><span>Contado:</span><span>${result.efectivoContado.toLocaleString('es-CL')}</span></div>
+            <div className="flex justify-between font-black text-[12px] pt-1 border-t border-black"><span>{result.status.toUpperCase()}:</span><span>{result.diferencia >= 0 ? '+' : ''}${result.diferencia.toLocaleString('es-CL')}</span></div>
+          </div>
+          {result.observaciones && <p className="text-[9px] italic mt-2 border-t border-dashed border-black pt-2">Obs: {result.observaciones}</p>}
+          <p className="text-center text-[8px] mt-3 opacity-60">*** APEX TERMINAL ***</p>
+        </div>
+      )}
+    </motion.div>
   );
 }
 
